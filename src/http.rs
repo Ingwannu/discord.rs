@@ -39,6 +39,7 @@ mod moderation;
 mod monetization;
 mod oauth;
 mod paths;
+mod permissions;
 mod poll;
 mod rate_limit;
 mod raw;

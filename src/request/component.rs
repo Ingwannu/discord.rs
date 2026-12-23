@@ -5,7 +5,7 @@
 //! `serde_json::Value` is assembled on the way. The received side is
 //! [`crate::model::MessageComponent`]; the two are separate because a sent
 //! component has rules a received one does not (a link button has no
-//! `custom_id`, a premium button has only a `sku_id`, a row holds buttons or
+//! `custom_id`, a premium button has only a `sku_id`, a row holds actions or
 //! one select menu, never both).
 //!
 //! Known numeric tags (`type`, `style`) are written as numbers, `type` first,
@@ -31,8 +31,8 @@
 //!   사용, (2) serde 내부 태그 enum, (3) 위치별 데이터 enum + 수동 Serialize, (4) 빌더
 //!   typestate로만 막고 모델은 Value 유지.
 //! - 선택한 방식: (3). 최상위 Component, 컨테이너 자식 ContainerComponent, 행 ActionRow =
-//!   ButtonRow | SelectRow, 버튼 Custom/Link/Premium, 선택 메뉴 다섯 구조체 + SelectMenu enum,
-//!   섹션 액세서리 Button | Thumbnail, 각 위치의 Raw(RawValue).
+//!   ButtonRow | MixedRow | SelectRow, 버튼 Custom/Link/Premium, 선택 메뉴 다섯 구조체 + SelectMenu enum,
+//!   섹션 액세서리 Button | Thumbnail | OverflowMenu, 각 위치의 Raw(RawValue).
 //! - 다른 대안 대신 이 방식을 선택한 이유: (1)은 모든 필드가 Option이라 잘못된 조합이 계속
 //!   표현된다. (2)는 type이 문자열 태그가 되거나 숫자 태그를 위해 결국 수동 구현이 필요하다.
 //!   (4)는 Value 트리를 남겨 할당 목표(≤64 allocs)를 맞출 수 없다. Raw는 Box<RawValue>라
@@ -47,6 +47,12 @@
 use std::collections::HashSet;
 use std::fmt;
 
+mod interactive;
+
+pub use interactive::{
+    Collapsible, CollapsibleItem, CollapsibleItemComponent, MenuActionItem, MenuActionTarget,
+    MixedRow, OverflowMenu, OverflowMenuGroup, RowAction,
+};
 use serde::ser::{SerializeMap, SerializeSeq, Serializer};
 use serde::Serialize;
 use serde_json::value::RawValue;
@@ -55,7 +61,9 @@ use serde_json::Value;
 use crate::builders::limits;
 use crate::command::validation::char_count;
 use crate::error::DiscordError;
-use crate::model::discriminant::{ButtonStyle, ChannelType, ComponentType, SeparatorSpacing};
+use crate::model::discriminant::{
+    ButtonStyle, ChannelType, ComponentType, SeparatorSpacing, ThumbnailSize,
+};
 use crate::model::{
     ChannelId, ComponentId, MentionableId, Nullable, Patch, RoleId, SelectDefaultValue, SkuId,
     UserId,
@@ -68,15 +76,15 @@ use crate::types::{Emoji, MediaGalleryItem, MediaInfo, SelectOption};
 
 /// A top-level component of a message.
 ///
-/// Without the `IS_COMPONENTS_V2` message flag only [`Component::ActionRow`]
-/// (and [`Component::Raw`]) may appear, at most 5 of them. With the flag every
-/// variant may, up to 40 components counting nested ones.
+/// Without the `IS_COMPONENTS_V2` flag only menu-free action rows and the
+/// unchecked [`Component::Raw`] escape are accepted, at most 5 of them.
+/// With the flag all variants may appear, up to 40 including descendants.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Component {
-    /// Action Row (type 1): buttons or one select menu.
+    /// Action Row (type 1): buttons and/or menus, or one select menu.
     ActionRow(ActionRow),
-    /// Section (type 9): text with a button or thumbnail beside it.
+    /// Section (type 9): text with a button, menu or thumbnail beside it.
     Section(Section),
     /// Text Display (type 10).
     TextDisplay(TextDisplay),
@@ -86,6 +94,8 @@ pub enum Component {
     File(FileComponent),
     /// Separator (type 14).
     Separator(Separator),
+    /// Expandable item groups (type 24).
+    Collapsible(Collapsible),
     /// Container (type 17).
     Container(Container),
     /// A component this version cannot express, written verbatim. Counts as
@@ -95,16 +105,20 @@ pub enum Component {
 
 impl Component {
     /// Whether this component needs the `IS_COMPONENTS_V2` message flag.
-    /// Action rows and raw components work either way.
+    /// Ordinary rows and raw components work either way. Menus require V2.
     pub fn requires_components_v2(&self) -> bool {
-        !matches!(self, Self::ActionRow(_) | Self::Raw(_))
+        !matches!(
+            self,
+            Self::ActionRow(ActionRow::Buttons(_) | ActionRow::Select(_)) | Self::Raw(_)
+        )
     }
 
     /// Checks this component and its children against Discord's limits.
-    /// Message-wide rules (total count, unique ids) are checked by the
-    /// message's own `validate()`.
+    /// The message combines these counts and IDs across all roots.
     pub fn validate(&self) -> Result<(), DiscordError> {
-        self.check("", &mut Tally::default())
+        let mut tally = Tally::default();
+        self.check("", &mut tally)?;
+        tally.check_total()
     }
 
     pub(crate) fn check<'a>(
@@ -119,6 +133,7 @@ impl Component {
             Self::MediaGallery(gallery) => gallery.check(path, tally),
             Self::File(file) => file.check(path, tally),
             Self::Separator(separator) => separator.check(path, tally),
+            Self::Collapsible(layout) => layout.check(path, tally),
             Self::Container(container) => container.check(path, tally),
             Self::Raw(_) => {
                 tally.count();
@@ -137,6 +152,7 @@ impl Serialize for Component {
             Self::MediaGallery(gallery) => gallery.serialize(serializer),
             Self::File(file) => file.serialize(serializer),
             Self::Separator(separator) => separator.serialize(serializer),
+            Self::Collapsible(layout) => layout.serialize(serializer),
             Self::Container(container) => container.serialize(serializer),
             Self::Raw(raw) => raw.serialize(serializer),
         }
@@ -160,6 +176,8 @@ pub enum ContainerComponent {
     File(FileComponent),
     /// Separator (type 14).
     Separator(Separator),
+    /// Expandable item groups (type 24).
+    Collapsible(Collapsible),
     /// A child this version cannot express, written verbatim.
     Raw(RawComponent),
 }
@@ -173,6 +191,7 @@ impl ContainerComponent {
             Self::MediaGallery(gallery) => gallery.check(path, tally),
             Self::File(file) => file.check(path, tally),
             Self::Separator(separator) => separator.check(path, tally),
+            Self::Collapsible(layout) => layout.check(path, tally),
             Self::Raw(_) => {
                 tally.count();
                 Ok(())
@@ -190,6 +209,7 @@ impl Serialize for ContainerComponent {
             Self::MediaGallery(gallery) => gallery.serialize(serializer),
             Self::File(file) => file.serialize(serializer),
             Self::Separator(separator) => separator.serialize(serializer),
+            Self::Collapsible(layout) => layout.serialize(serializer),
             Self::Raw(raw) => raw.serialize(serializer),
         }
     }
@@ -205,6 +225,7 @@ impl From<ContainerComponent> for Component {
             ContainerComponent::MediaGallery(gallery) => Self::MediaGallery(gallery),
             ContainerComponent::File(file) => Self::File(file),
             ContainerComponent::Separator(separator) => Self::Separator(separator),
+            ContainerComponent::Collapsible(layout) => Self::Collapsible(layout),
             ContainerComponent::Raw(raw) => Self::Raw(raw),
         }
     }
@@ -223,6 +244,7 @@ impl TryFrom<Component> for ContainerComponent {
             Component::MediaGallery(gallery) => Self::MediaGallery(gallery),
             Component::File(file) => Self::File(file),
             Component::Separator(separator) => Self::Separator(separator),
+            Component::Collapsible(layout) => Self::Collapsible(layout),
             Component::Raw(raw) => Self::Raw(raw),
             container @ Component::Container(_) => return Err(container),
         })
@@ -249,6 +271,8 @@ macro_rules! component_from {
 component_from! {
     ActionRow => ActionRow,
     ButtonRow => ActionRow,
+    MixedRow => ActionRow,
+    Collapsible => Collapsible,
     SelectRow => ActionRow,
     Section => Section,
     TextDisplay => TextDisplay,
@@ -333,13 +357,15 @@ impl TryFrom<&Value> for RawComponent {
 // Action rows
 // ---------------------------------------------------------------------------
 
-/// Action Row (type 1). A row holds 1-5 buttons or exactly one select menu;
-/// the two variants make a mixed row impossible to build.
+/// Action Row (type 1). A row holds up to five buttons and menus combined,
+/// or exactly one select menu. Only the former supports overflow menus.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum ActionRow {
     /// A row of buttons.
     Buttons(ButtonRow),
+    /// A Components V2 row with at least one overflow menu.
+    Mixed(MixedRow),
     /// A row with a single select menu.
     Select(SelectRow),
 }
@@ -347,12 +373,15 @@ pub enum ActionRow {
 impl ActionRow {
     /// Checks the row and its children against Discord's limits.
     pub fn validate(&self) -> Result<(), DiscordError> {
-        self.check("", &mut Tally::default())
+        let mut tally = Tally::default();
+        self.check("", &mut tally)?;
+        tally.check_total()
     }
 
     fn check<'a>(&'a self, path: &str, tally: &mut Tally<'a>) -> Result<(), DiscordError> {
         match self {
             Self::Buttons(row) => row.check(path, tally),
+            Self::Mixed(row) => row.check(path, tally),
             Self::Select(row) => row.check(path, tally),
         }
     }
@@ -362,6 +391,7 @@ impl Serialize for ActionRow {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             Self::Buttons(row) => row.serialize(serializer),
+            Self::Mixed(row) => row.serialize(serializer),
             Self::Select(row) => row.serialize(serializer),
         }
     }
@@ -370,6 +400,12 @@ impl Serialize for ActionRow {
 impl From<ButtonRow> for ActionRow {
     fn from(row: ButtonRow) -> Self {
         Self::Buttons(row)
+    }
+}
+
+impl From<MixedRow> for ActionRow {
+    fn from(row: MixedRow) -> Self {
+        Self::Mixed(row)
     }
 }
 
@@ -489,7 +525,9 @@ pub enum Button {
 impl Button {
     /// Checks the button against Discord's limits.
     pub fn validate(&self) -> Result<(), DiscordError> {
-        self.check("", &mut Tally::default())
+        let mut tally = Tally::default();
+        self.check("", &mut tally)?;
+        tally.check_total()
     }
 
     fn check<'a>(&'a self, path: &str, tally: &mut Tally<'a>) -> Result<(), DiscordError> {
@@ -722,7 +760,9 @@ impl SelectMenu {
     /// Checks the select menu against Discord's limits. `required` is not
     /// checked: Discord ignores it in messages.
     pub fn validate(&self) -> Result<(), DiscordError> {
-        self.check("", &mut Tally::default())
+        let mut tally = Tally::default();
+        self.check("", &mut tally)?;
+        tally.check_total()
     }
 
     fn check<'a>(&'a self, path: &str, tally: &mut Tally<'a>) -> Result<(), DiscordError> {
@@ -1113,7 +1153,7 @@ pub struct Section {
     pub id: Option<ComponentId>,
     /// The section's text, 1-3 text displays.
     pub components: Vec<TextDisplay>,
-    /// The button or thumbnail shown beside the text.
+    /// The button, menu or thumbnail shown beside the text.
     pub accessory: SectionAccessory,
 }
 
@@ -1129,7 +1169,9 @@ impl Section {
 
     /// Checks the section and its children against Discord's limits.
     pub fn validate(&self) -> Result<(), DiscordError> {
-        self.check("", &mut Tally::default())
+        let mut tally = Tally::default();
+        self.check("", &mut tally)?;
+        tally.check_total()
     }
 
     fn check<'a>(&'a self, path: &str, tally: &mut Tally<'a>) -> Result<(), DiscordError> {
@@ -1147,6 +1189,7 @@ impl Section {
         let accessory_path = field_path(path, "accessory");
         match &self.accessory {
             SectionAccessory::Button(button) => button.check(&accessory_path, tally),
+            SectionAccessory::OverflowMenu(menu) => menu.check(&accessory_path, tally),
             SectionAccessory::Thumbnail(thumbnail) => thumbnail.check(&accessory_path, tally),
         }
     }
@@ -1171,6 +1214,8 @@ pub enum SectionAccessory {
     Button(Button),
     /// A thumbnail image.
     Thumbnail(Thumbnail),
+    /// A menu of additional actions.
+    OverflowMenu(OverflowMenu),
 }
 
 impl Serialize for SectionAccessory {
@@ -1178,10 +1223,16 @@ impl Serialize for SectionAccessory {
         match self {
             Self::Button(button) => button.serialize(serializer),
             Self::Thumbnail(thumbnail) => thumbnail.serialize(serializer),
+            Self::OverflowMenu(menu) => menu.serialize(serializer),
         }
     }
 }
 
+impl From<OverflowMenu> for SectionAccessory {
+    fn from(menu: OverflowMenu) -> Self {
+        Self::OverflowMenu(menu)
+    }
+}
 impl From<Button> for SectionAccessory {
     fn from(button: Button) -> Self {
         Self::Button(button)
@@ -1278,6 +1329,8 @@ pub struct Thumbnail {
     pub description: Option<String>,
     /// Whether the image is blurred as a spoiler.
     pub spoiler: Option<bool>,
+    /// Optional rendering size; omitted means large responsive.
+    pub size: Option<ThumbnailSize>,
 }
 
 impl Thumbnail {
@@ -1288,11 +1341,17 @@ impl Thumbnail {
             media: MediaInfo { url: url.into() },
             description: None,
             spoiler: None,
+            size: None,
         }
     }
 
     fn check<'a>(&'a self, path: &str, tally: &mut Tally<'a>) -> Result<(), DiscordError> {
         tally.component(self.id, path)?;
+        if let Some(size) = self.size {
+            if size.name().is_none() {
+                return Err(at(path, format!("unknown thumbnail size {}", size.get())));
+            }
+        }
         if let Some(description) = &self.description {
             check_max_len(
                 path,
@@ -1313,6 +1372,7 @@ impl Serialize for Thumbnail {
         map.serialize_entry("media", &self.media)?;
         entry_some(&mut map, "description", &self.description)?;
         entry_some(&mut map, "spoiler", &self.spoiler)?;
+        entry_some(&mut map, "size", &self.size)?;
         map.end()
     }
 }
@@ -1488,7 +1548,15 @@ impl Container {
 
     /// Checks the container and its children against Discord's limits.
     pub fn validate(&self) -> Result<(), DiscordError> {
-        self.check("", &mut Tally::default())
+        self.validate_at("")
+    }
+
+    // The builder reports a one-container message path for compatibility.
+    // Keep that context without cloning a potentially deep layout tree.
+    pub(crate) fn validate_at(&self, path: &str) -> Result<(), DiscordError> {
+        let mut tally = Tally::default();
+        self.check(path, &mut tally)?;
+        tally.check_total()
     }
 
     fn check<'a>(&'a self, path: &str, tally: &mut Tally<'a>) -> Result<(), DiscordError> {
@@ -1537,13 +1605,20 @@ macro_rules! validate_via_check {
         impl $ty {
             #[doc = concat!("Checks the ", $what, " against Discord's limits.")]
             pub fn validate(&self) -> Result<(), DiscordError> {
-                self.check("", &mut Tally::default())
+                let mut tally = Tally::default();
+                self.check("", &mut tally)?;
+                tally.check_total()
             }
         }
     )*};
 }
 
 validate_via_check! {
+    OverflowMenu: "overflow menu and its actions",
+    OverflowMenuGroup: "menu group and its actions",
+    MenuActionItem: "menu action item",
+    MixedRow: "row and its actions",
+    CollapsibleItem: "collapsible item and its children",
     ButtonRow: "row and its buttons",
     SelectRow: "row and its select menu",
     CustomButton: "button",
@@ -1605,15 +1680,7 @@ pub(crate) fn check_message_components(
     }
     // The legacy cap (5 rows of at most 5) is far below 40, so 40 holds in
     // every mode.
-    if tally.components > limits::MAX_COMPONENTS_V2_TOTAL {
-        return Err(DiscordError::model(format!(
-            "components v2 message components must contain at most {} items \
-             (nested components included), got {}",
-            limits::MAX_COMPONENTS_V2_TOTAL,
-            tally.components
-        )));
-    }
-    Ok(())
+    tally.check_total()
 }
 
 /// Counters filled while walking one message's components.
@@ -1625,6 +1692,18 @@ pub(crate) struct Tally<'a> {
 }
 
 impl<'a> Tally<'a> {
+    fn check_total(&self) -> Result<(), DiscordError> {
+        if self.components > limits::MAX_COMPONENTS_V2_TOTAL {
+            return Err(DiscordError::model(format!(
+                "components v2 message components must contain at most {} items \
+             (nested components included), got {}",
+                limits::MAX_COMPONENTS_V2_TOTAL,
+                self.components
+            )));
+        }
+        Ok(())
+    }
+
     fn count(&mut self) {
         self.components = self.components.saturating_add(1);
     }

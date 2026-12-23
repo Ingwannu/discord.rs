@@ -1302,3 +1302,63 @@ fn errors_name_the_rule_and_convert_to_discord_error() {
          row, section, text display, media gallery, or separator"
     );
 }
+
+#[test]
+fn new_layouts_respect_the_smaller_website_preview_vocabulary() {
+    use discordrs::{
+        request::{ActionRow, RowAction},
+        MenuActionItemBuilder, OverflowMenuBuilder, OverflowMenuGroupBuilder, ThumbnailSize,
+    };
+    let image = |size| {
+        ComponentEmbed::builder().add_component(
+            PreviewSection::new(PreviewThumbnail::new("https://example.org/a").size(size))
+                .add_text("Status"),
+        )
+    };
+    let valid = image(ThumbnailSize::SMALL).try_build().expect("size 4");
+    let mut wire = serde_json::to_value(valid).expect("thumbnail");
+    let size = &mut wire["component"]["components"][0]["accessory"]["size"];
+    assert_eq!(*size, 4);
+    *size = json!(256);
+    assert!(matches!(
+        expect_error(ComponentEmbed::try_from(&wire)),
+        ComponentEmbedError::InvalidPayload { path, .. } if path.ends_with(".accessory.size")
+    ));
+    assert!(matches!(
+        expect_error(image(ThumbnailSize::new(5)).try_build()),
+        ComponentEmbedError::InvalidPayload { path, .. } if path.ends_with(".accessory.size")
+    ));
+    for (kind, label) in [
+        (24, "collapsible"),
+        (25, "overflow menu"),
+        (26, "menu action item"),
+        (28, "color picker"),
+    ] {
+        let layout = json!({"type":17,"components":[{"type":kind}]});
+        let error = expect_error(PreviewContainer::try_from(&layout));
+        assert!(error.to_string().contains(label), "{error}");
+    }
+
+    // A preview author can explicitly remove all interactive menus from a
+    // mixed row. Conversion must preserve the remaining link, in order.
+    let menu = OverflowMenuBuilder::new().add_group(
+        OverflowMenuGroupBuilder::new().add_item(MenuActionItemBuilder::new("view", "View")),
+    );
+    let mut row = ActionRowBuilder::new()
+        .add_button(LinkButtonBuilder::new("https://example.org/status").label("Status"))
+        .add_overflow_menu(menu)
+        .build();
+    let preview = |row| ComponentEmbed::try_from(ContainerBuilder::new().add_action_row(row));
+    let error = expect_error(preview(row.clone()));
+    assert!(error.to_string().contains("components[1]"));
+    if let ActionRow::Mixed(mixed) = &mut row {
+        mixed
+            .components
+            .retain(|action| matches!(action, RowAction::Button(_)));
+    }
+    let output = preview(row)
+        .expect("link only")
+        .to_json()
+        .expect("valid preview");
+    assert!(output.contains("Status"));
+}

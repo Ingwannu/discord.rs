@@ -24,6 +24,16 @@
 //!   메시지는 같은 문구를 쓰되 serde 오류로 전달된다.
 //! ```
 
+// [Decision Log] Color Picker, Discord Component Reference 2026-12-17
+// - 목적과 의도: 선택하지 않은 색과 검정(0), 제출되지 않은 입력을 구분한다.
+// - 기존 구현 및 제약 조건: JSON 키 순서는 자유롭다. 기존 입력은 숫자를 문자열로
+//   바꾸지만 색상은 불투명 RGB 정수만 허용하며 선택하지 않았어도 value 키가 온다.
+// - 검토한 주요 대안: 숫자를 문자열로 바꿨다가 파싱하거나 JSON 트리를 만든 뒤 분기한다.
+// - 선택한 방식: LeafValue에 부호 없는 정수를 보존한 뒤 타입이 확정되면 범위를 검사한다.
+// - 다른 대안 대신 이 방식을 선택한 이유: 1.0과 1을 구분하고 숫자 문자열 할당을 피한다.
+// - 장점, 단점 및 영향: 기존 텍스트 입력 변환은 유지한다. 비표준 색상 표기는 오류가
+//   되며, optional picker의 명시적 null은 get_color_value로 읽을 수 있다.
+
 use std::fmt;
 
 use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
@@ -31,6 +41,7 @@ use serde::ser::{SerializeMap, Serializer};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::builders::limits;
 use crate::error::DiscordError;
 use crate::model::{ComponentType, ResolvedData};
 use crate::types::invalid_data_error;
@@ -108,6 +119,13 @@ pub enum V2ModalComponent {
         /// ([`ModalSubmitInteraction::get_attachments`](crate::model::ModalSubmitInteraction::get_attachments)).
         values: Vec<String>,
     },
+    /// A submitted color picker (wire `value: ?integer`).
+    ColorPicker {
+        /// Component custom ID.
+        custom_id: String,
+        /// A 24-bit RGB color, or `None` for an optional picker left blank.
+        value: Option<u32>,
+    },
     /// A submitted checkbox (wire `value: bool`).
     Checkbox {
         /// Component custom ID.
@@ -132,6 +150,7 @@ impl V2ModalComponent {
             | Self::RadioGroup { custom_id, .. }
             | Self::CheckboxGroup { custom_id, .. }
             | Self::FileUpload { custom_id, .. }
+            | Self::ColorPicker { custom_id, .. }
             | Self::Checkbox { custom_id, .. } => custom_id,
         }
     }
@@ -149,6 +168,7 @@ impl V2ModalComponent {
             Self::CheckboxGroup { .. } => ComponentType::CHECKBOX_GROUP,
             Self::FileUpload { .. } => ComponentType::FILE_UPLOAD,
             Self::Checkbox { .. } => ComponentType::CHECKBOX,
+            Self::ColorPicker { .. } => ComponentType::COLOR_PICKER,
         }
     }
 }
@@ -232,6 +252,28 @@ impl V2ModalSubmission {
             })
     }
 
+    /// The selected 24-bit RGB color. Black is `Some(0)`. Both a missing
+    /// picker and an unset one yield `None`; see [`Self::get_color_value`]
+    /// to distinguish those cases.
+    pub fn get_color(&self, custom_id: &str) -> Option<u32> {
+        self.get_color_value(custom_id).flatten()
+    }
+
+    /// The color picker's presence and its submitted value.
+    /// `Some(None)` means the picker was submitted with `value: null`.
+    /// `None` means no color picker with this ID was submitted.
+    pub fn get_color_value(&self, custom_id: &str) -> Option<Option<u32>> {
+        self.components
+            .iter()
+            .find_map(|component| match component {
+                V2ModalComponent::ColorPicker {
+                    custom_id: id,
+                    value,
+                } if id == custom_id => Some(*value),
+                _ => None,
+            })
+    }
+
     /// Whether checkbox `custom_id` was checked, or `None` when there is no
     /// such checkbox.
     pub fn get_checkbox(&self, custom_id: &str) -> Option<bool> {
@@ -302,6 +344,7 @@ impl Serialize for V2ModalComponent {
         match self {
             Self::TextInput { value, .. } => map.serialize_entry("value", value)?,
             Self::RadioGroup { value, .. } => map.serialize_entry("value", value)?,
+            Self::ColorPicker { value, .. } => map.serialize_entry("value", value)?,
             Self::Checkbox { checked, .. } => map.serialize_entry("value", checked)?,
             Self::StringSelect { values, .. }
             | Self::UserSelect { values, .. }
@@ -329,7 +372,7 @@ impl<'de> Deserialize<'de> for V2ModalComponent {
             (Some(leaf), None) => Ok(leaf),
             _ => Err(de::Error::custom(
                 "expected one submitted modal component (text input, select, radio group, \
-                 checkbox group, checkbox, or file upload)",
+                 checkbox group, checkbox, color picker, or file upload)",
             )),
         }
     }
@@ -663,6 +706,22 @@ impl<'de> Visitor<'de> for NodeSeed<'_> {
                 custom_id: required_text(custom_id, "file_upload.custom_id")?,
                 values: required_values(values, "file_upload")?,
             },
+            // Color Picker Interaction Response Structure requires the key,
+            // even for an empty optional picker. Never mask high bits: that
+            // would silently turn an invalid color into a valid selection.
+            ComponentType::COLOR_PICKER => V2ModalComponent::ColorPicker {
+                custom_id: required_text(custom_id, "color_picker.custom_id")?,
+                value: match value {
+                    Some(LeafValue::Null) => None,
+                    Some(LeafValue::Unsigned(rgb)) => Some(
+                        u32::try_from(rgb)
+                            .ok()
+                            .filter(|&color| color <= limits::MAX_ACCENT_COLOR)
+                            .ok_or_else(|| de::Error::custom("color_picker.value is outside the 24-bit RGB range"))?
+                    ),
+                    _ => return Err(de::Error::custom("missing or invalid color_picker.value: expected a 24-bit RGB integer or null")),
+                },
+            },
             // Discord sends the state as `value` (a boolean); the variant
             // keeps the more descriptive name `checked`.
             ComponentType::CHECKBOX => V2ModalComponent::Checkbox {
@@ -784,11 +843,13 @@ impl<'de> Deserialize<'de> for LenientU8 {
 }
 
 /// A leaf's `custom_id` or `value` as received, before the component type
-/// says how to read it. Numbers keep their text: 2.x accepted `5` where a
-/// string was expected, and the tests pin that.
+/// says how to read it. Preserve unsigned integers without allocating or
+/// losing the distinction between `5` and `5.0` in a picker. A string
+/// field still accepts either number as text as it did in 2.x.
 enum LeafValue {
     Str(String),
     Number(String),
+    Unsigned(u64),
     Bool(bool),
     Null,
     Other,
@@ -799,6 +860,7 @@ impl LeafValue {
     fn into_text(self) -> Option<String> {
         match self {
             Self::Str(text) | Self::Number(text) => Some(text),
+            Self::Unsigned(n) => Some(n.to_string()),
             _ => None,
         }
     }
@@ -824,7 +886,7 @@ impl<'de> Deserialize<'de> for LeafValue {
             }
 
             fn visit_u64<E: de::Error>(self, value: u64) -> Result<LeafValue, E> {
-                Ok(LeafValue::Number(value.to_string()))
+                Ok(LeafValue::Unsigned(value))
             }
 
             fn visit_i64<E: de::Error>(self, value: i64) -> Result<LeafValue, E> {

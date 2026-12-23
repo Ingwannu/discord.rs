@@ -1,5 +1,7 @@
 # HTTP 및 헬퍼 API
 
+[4.0 이전 안내](#/ko/guide/migration-4.0) · 멤버·역할의 권한은 get_guild_member_permissions, get_guild_role_permissions, get_channel_member_permissions, get_channel_role_permissions로 조회한다.
+
 ## RestClient
 
 - Discord REST v10 래퍼 (`RestClient`가 기본 명칭, `DiscordHttpClient`는 호환 별칭)

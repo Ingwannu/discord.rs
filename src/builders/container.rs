@@ -153,6 +153,11 @@ impl ContainerBuilder {
         self
     }
 
+    /// Appends an expandable layout inside this container.
+    pub fn add_collapsible(self, layout: impl Into<crate::request::Collapsible>) -> Self {
+        self.add_component(layout.into())
+    }
+
     /// Appends a media gallery.
     pub fn add_media_gallery(mut self, gallery: MediaGalleryBuilder) -> Self {
         self.inner.components.push(gallery.build().into());
@@ -208,10 +213,7 @@ impl ContainerBuilder {
     /// least one child, at most 40 counting nested ones, accent colour up to
     /// `0xFFFFFF`, and every child's own limits.
     pub fn validate(&self) -> Result<(), DiscordError> {
-        crate::request::check_message_components(
-            std::slice::from_ref(&Component::Container(self.inner.clone())),
-            crate::request::ComponentsMode::V2,
-        )
+        self.inner.validate_at("components[0]")
     }
 
     /// [`Self::build`] after [`Self::validate`].

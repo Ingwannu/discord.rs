@@ -44,6 +44,14 @@ pub struct Attachment {
     pub title: Option<String>,
 }
 
+impl Attachment {
+    /// Typed flags, empty when absent. A later message update may add
+    /// content scan results. The raw field retains absence separately.
+    pub fn attachment_flags(&self) -> crate::bitfield::AttachmentFlags {
+        crate::bitfield::AttachmentFlags::from_bits(self.flags.unwrap_or_default())
+    }
+}
+
 /// Who a channel permission overwrite applies to: the overwrite's wire `id`
 /// and `type` read together.
 ///

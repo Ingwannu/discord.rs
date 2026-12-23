@@ -1,5 +1,8 @@
 # discord.rs Usage
 
+For the 4.0.0 Git build, run `cargo run --example component_notice` to try the new components without a token. See [migration and interaction handling](discordrsdocs/docs/guide/migration-4.0.md).
+
+
 `discord.rs` is a standalone Rust Discord framework with typed models, typed gateway events, command builders, Components V2 builders, REST helpers, cache managers, collectors, sharding control, an HTTP application framework, and voice runtime foundations. `2.2.0` adds the discord.js-style ergonomics layer: `interaction.reply(...)` responders, entity convenience methods, multi-process sharding, and an audio playback pipeline.
 
 Brand name: discord.rs. The crates.io package name and Rust import path remain `discordrs`.
@@ -11,35 +14,35 @@ Pick features based on the runtime surface you want to ship.
 ```toml
 [dependencies]
 # Core default: models, builders, parsers, helpers, REST client, cache storage
-discordrs = "3.1.0"
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0" }
 
 # Gateway runtime
-discordrs = { version = "3.1.0", features = ["gateway"] }
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0", features = ["gateway"] }
 
 # HTTP interactions endpoint
-discordrs = { version = "3.1.0", features = ["interactions"] }
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0", features = ["interactions"] }
 
 # Minimal core without cache storage
-discordrs = { version = "3.1.0", default-features = false }
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0", default-features = false }
 
 # Gateway runtime with collectors
-discordrs = { version = "3.1.0", features = ["gateway", "collectors"] }
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0", features = ["gateway", "collectors"] }
 
 # Gateway runtime with shard supervisor and shard status APIs
-discordrs = { version = "3.1.0", features = ["gateway", "sharding"] }
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0", features = ["gateway", "sharding"] }
 
 # Voice manager plus voice gateway/UDP runtime, including DAVE end-to-end
 # encryption (`dave` is now an alias of `voice`)
-discordrs = { version = "3.1.0", features = ["voice"] }
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0", features = ["voice"] }
 
 # PCM source/mixer plus Opus encoder playback
-discordrs = { version = "3.1.0", features = ["voice", "voice-encode"] }
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0", features = ["voice", "voice-encode"] }
 
 # Gateway runtime with voice helpers
-discordrs = { version = "3.1.0", features = ["gateway", "voice"] }
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0", features = ["gateway", "voice"] }
 
 # Gateway runtime with zstd-stream transport compression
-discordrs = { version = "3.1.0", features = ["gateway", "zstd-stream"] }
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0", features = ["gateway", "zstd-stream"] }
 ```
 
 If you want the common runtime helpers in one import, prefer:

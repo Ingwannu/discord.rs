@@ -773,3 +773,104 @@ fn member_update_decoder_follows_the_derived_rules() {
         json!({ "guild_id": "9", "user": { "id": "5", "username": "u" }, "roles": [], "nick": null })
     );
 }
+
+#[test]
+fn bot_join_actor_roundtrips_and_patches_independently_of_the_author() {
+    use crate::event::{decode_event, EventKind};
+    let payload = json!({
+        "id": "2", "channel_id": "1", "type": 7,
+        "author": {"id":"3","username":"app","bot":true},
+        "actor": {"id":"4","username":"installer","avatar":"icon"}
+    });
+    let received = decode_event("MESSAGE_CREATE", &payload.to_string()).unwrap();
+    let EventKind::MessageCreate(initial) = received.kind() else {
+        panic!("expected MESSAGE_CREATE");
+    };
+    assert_eq!(initial.kind, Some(crate::MessageType::USER_JOIN));
+    let mut message = initial.as_ref().clone();
+    let installer = initial.actor.as_ref().unwrap();
+    assert_eq!(installer.id, test_id(4));
+    let author = initial.author.as_ref().unwrap();
+    assert_eq!(author.id, test_id(3));
+    let direct: Message = serde_json::from_value(payload).unwrap();
+    assert_eq!(
+        serde_json::to_value(&direct).unwrap()["actor"]["username"],
+        "installer"
+    );
+
+    let patch = MessageUpdate::new(test_id(2), test_id(1));
+    assert!(serde_json::to_value(&patch).unwrap().get("actor").is_none());
+    assert!(patch.apply_to(&mut message));
+    assert!(Arc::ptr_eq(message.actor.as_ref().unwrap(), installer));
+    let patch = decode_event(
+        "MESSAGE_UPDATE",
+        r#"{"id":"2","channel_id":"1","actor":{"id":"4","avatar":null}}"#,
+    )
+    .unwrap();
+    let EventKind::MessageUpdate(patch) = patch.kind() else {
+        panic!("expected MESSAGE_UPDATE");
+    };
+    assert!(patch.apply_to(&mut message));
+    let actor = message.actor.as_ref().unwrap();
+    assert_eq!(actor.username, "installer");
+    assert_eq!(actor.avatar, None);
+    assert_eq!(installer.avatar.as_deref(), Some("icon"));
+    let replacement =
+        update(json!({"id":"2","channel_id":"1","actor":{"id":"5","username":"other"}}));
+    assert!(replacement.apply_to(&mut message));
+    assert_eq!(message.actor.as_ref().unwrap().id, test_id(5));
+    let clear = update(json!({"id":"2","channel_id":"1","actor":null}));
+    assert_eq!(
+        serde_json::to_value(&clear).unwrap().get("actor"),
+        Some(&serde_json::Value::Null)
+    );
+    assert!(clear.apply_to(&mut message));
+    assert!(message.actor.is_none());
+    assert!(Arc::ptr_eq(message.author.as_ref().unwrap(), author));
+}
+
+#[test]
+fn delayed_message_scan_preserves_distinct_flag_domains_and_unknown_bits() {
+    use crate::bitfield::{
+        attachment_flags, content_scan_flags, embed_flags, embed_media_flags, unfurled_media_flags,
+    };
+    let mut message = cached_message();
+    assert_eq!(message.embeds[0].embed_flags().bits(), 0);
+    let patch = update(json!({
+        "id":"2","channel_id":"1",
+        "embeds":[{"flags":240,"image":{"url":"https://example.org/img","flags":32}}],
+        "attachments":[{"id":"77","filename":"file","flags":511}],
+        "components":[{"type":11,"media":{"url":"https://example.org/img","flags":1,"content_scan_metadata":{"flags":7}}}]
+    }));
+    assert!(patch.apply_to(&mut message));
+    let attachment = message.attachments[0].attachment_flags();
+    assert_eq!(attachment.bits(), 511);
+    assert_eq!(attachment.flag_names().len(), 8);
+    assert!(attachment.contains(attachment_flags::IS_ANIMATED.bits()));
+    let embed = &message.embeds[0];
+    assert_eq!(embed.embed_flags().flag_names().len(), 4);
+    assert!(embed
+        .embed_flags()
+        .contains(embed_flags::IS_CONTENT_INVENTORY_ENTRY.bits()));
+    assert_eq!(
+        embed.image.as_ref().unwrap().flags,
+        Some(embed_media_flags::IS_ANIMATED)
+    );
+    let media = message.components.as_ref().unwrap()[0]
+        .media
+        .as_ref()
+        .unwrap();
+    assert_eq!(media.flags, Some(unfurled_media_flags::IS_ANIMATED));
+    assert_eq!(
+        media.content_scan_metadata.unwrap().flags,
+        content_scan_flags::IS_EXPLICIT_CONTENT
+            | content_scan_flags::IS_GORE_CONTENT
+            | content_scan_flags::IS_SELF_HARM_CONTENT
+    );
+    let wire = serde_json::to_value(&message).unwrap();
+    assert_eq!(wire["attachments"][0]["flags"], 511);
+    assert_eq!(
+        wire["components"][0]["media"]["content_scan_metadata"]["flags"],
+        7
+    );
+}

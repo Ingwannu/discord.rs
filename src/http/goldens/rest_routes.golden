@@ -426,6 +426,18 @@ authorization: Bot golden-token
 content-type: application/json
 body: -
 
+### GetChannelMemberPermissions · get_channel_member_permissions
+GET /channels/100/permissions/member/42?implicit=false
+authorization: Bot golden-token
+content-type: application/json
+body: -
+
+### GetChannelRolePermissions · get_channel_role_permissions
+GET /channels/100/permissions/role/9?implicit=true
+authorization: Bot golden-token
+content-type: application/json
+body: -
+
 ### GetChannel · get_channel
 GET /channels/100
 authorization: Bot golden-token
@@ -1171,6 +1183,18 @@ body:
 
 ### DeleteGuildTemplate · delete_guild_template
 DELETE /guilds/200/templates/tmpl
+authorization: Bot golden-token
+content-type: application/json
+body: -
+
+### GetGuildMemberPermissions · get_guild_member_permissions
+GET /guilds/200/permissions/member/42
+authorization: Bot golden-token
+content-type: application/json
+body: -
+
+### GetGuildRolePermissions · get_guild_role_permissions
+GET /guilds/200/permissions/role/9
 authorization: Bot golden-token
 content-type: application/json
 body: -

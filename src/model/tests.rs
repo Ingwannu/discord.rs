@@ -1684,8 +1684,11 @@ fn message_components_v2_tree_decodes_typed() {
 
     let gallery = &container.components[2];
     assert_eq!(gallery.kind, ComponentType::MEDIA_GALLERY);
-    assert_eq!(gallery.items[0].media.url, "https://cdn.example/shot.png");
-    assert_eq!(gallery.items[0].spoiler, Some(true));
+    assert_eq!(
+        gallery.gallery_items().next().unwrap().media.url,
+        "https://cdn.example/shot.png"
+    );
+    assert_eq!(gallery.gallery_items().next().unwrap().spoiler, Some(true));
 
     let file = &container.components[3];
     assert_eq!(file.kind, ComponentType::FILE);

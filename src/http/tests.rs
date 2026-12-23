@@ -9329,3 +9329,45 @@ async fn voice_messages_are_checked_before_upload() {
         .unwrap_err();
     assert!(error.to_string().contains("audio/*"), "{error}");
 }
+
+#[tokio::test]
+async fn computed_permission_responses_preserve_high_bits_and_query_defaults() {
+    let responses = (0..4)
+        .map(|_| {
+            PlannedResponse::json(StatusCode::OK, json!({"permissions":"9223372036854775816"}))
+        })
+        .collect();
+    let (url, captured, server) = spawn_test_server(responses).await;
+    let client = RestClient::new_with_base_url("fixture", 0, url);
+    for response in [
+        client
+            .get_channel_member_permissions(test_id(100), test_id(42), None)
+            .await,
+        client
+            .get_channel_role_permissions(test_id(100), test_id(9), None)
+            .await,
+        client
+            .get_guild_member_permissions(test_id(200), test_id(42))
+            .await,
+        client
+            .get_guild_role_permissions(test_id(200), test_id(9))
+            .await,
+    ] {
+        let body = response.expect("computed permissions");
+        assert_eq!(body.permissions.bits(), (1_u64 << 63) | 8);
+        assert_eq!(
+            serde_json::to_value(body).unwrap()["permissions"],
+            "9223372036854775816"
+        );
+    }
+    server.await.expect("server finished");
+    let requests = captured.lock().expect("captured requests");
+    for (request, path) in requests.iter().zip([
+        "/channels/100/permissions/member/42",
+        "/channels/100/permissions/role/9",
+        "/guilds/200/permissions/member/42",
+        "/guilds/200/permissions/role/9",
+    ]) {
+        assert_request_basics(request, "GET", path, Some("Bot fixture"));
+    }
+}

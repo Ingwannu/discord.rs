@@ -485,6 +485,16 @@ fn cases() -> Vec<Case> {
         case!(DeleteAutoModerationRule, delete_auto_moderation_rule, |c| c
             .delete_auto_moderation_rule(test_id(200), test_id(7))),
         // --- Channels -------------------------------------------------------
+        case!(
+            GetChannelMemberPermissions,
+            get_channel_member_permissions,
+            |c| c.get_channel_member_permissions(test_id(100), test_id(42), Some(false))
+        ),
+        case!(
+            GetChannelRolePermissions,
+            get_channel_role_permissions,
+            |c| c.get_channel_role_permissions(test_id(100), test_id(9), Some(true))
+        ),
         case!(GetChannel, get_channel, |c| c.get_channel(test_id(100))),
         case!(ModifyChannel, update_channel, |c| c.update_channel(
             test_id(100),
@@ -1043,6 +1053,13 @@ fn cases() -> Vec<Case> {
         case!(DeleteGuildTemplate, delete_guild_template, |c| c
             .delete_guild_template(test_id(200), "tmpl")),
         // --- Members, bans, roles -------------------------------------------
+        case!(
+            GetGuildMemberPermissions,
+            get_guild_member_permissions,
+            |c| c.get_guild_member_permissions(test_id(200), test_id(42))
+        ),
+        case!(GetGuildRolePermissions, get_guild_role_permissions, |c| c
+            .get_guild_role_permissions(test_id(200), test_id(9))),
         case!(GetGuildMember, get_member, |c| c
             .get_member(test_id(200), test_id(42))),
         case!(ListGuildMembers, get_guild_members, |c| c

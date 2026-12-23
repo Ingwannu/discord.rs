@@ -67,10 +67,12 @@ pub use channel::{
 };
 pub use command::{EditApplicationCommand, EditApplicationCommandPermissions};
 pub use component::{
-    ActionRow, Button, ButtonRow, ChannelSelect, Component, Container, ContainerComponent,
-    CustomButton, FileComponent, LinkButton, MediaGallery, MentionableSelect, PremiumButton,
-    RawComponent, RoleSelect, Section, SectionAccessory, SelectMenu, SelectRow, Separator,
-    StringSelect, TextDisplay, Thumbnail, UserSelect,
+    ActionRow, Button, ButtonRow, ChannelSelect, Collapsible, CollapsibleItem,
+    CollapsibleItemComponent, Component, Container, ContainerComponent, CustomButton,
+    FileComponent, LinkButton, MediaGallery, MentionableSelect, MenuActionItem, MenuActionTarget,
+    MixedRow, OverflowMenu, OverflowMenuGroup, PremiumButton, RawComponent, RoleSelect, RowAction,
+    Section, SectionAccessory, SelectMenu, SelectRow, Separator, StringSelect, TextDisplay,
+    Thumbnail, UserSelect,
 };
 pub use component_embed::{
     ComponentEmbed, ComponentEmbedBuilder, ComponentEmbedError, PreviewAccessory, PreviewActionRow,
@@ -102,8 +104,8 @@ pub use message::{
     ExecuteWebhook, InteractionMessage, UpdateMessage, WithDefaultMentions,
 };
 pub use modal::{
-    Checkbox, CheckboxGroup, FileUpload, Label, LabelComponent, LegacyTextInputRow, Modal,
-    ModalComponent, RadioGroup, TextInput,
+    Checkbox, CheckboxGroup, ColorPicker, FileUpload, Label, LabelComponent, LegacyTextInputRow,
+    Modal, ModalComponent, RadioGroup, TextInput,
 };
 pub use moderation::{
     BulkGuildBanRequest, CreateAutoModerationRule, CreateGuildBan, ModifyAutoModerationRule,

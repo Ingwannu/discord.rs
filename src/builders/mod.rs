@@ -15,9 +15,10 @@ pub use crate::model::SelectDefaultValue;
 #[expect(deprecated, reason = "deliberate re-export of a deprecated item")]
 pub use components::ButtonBuilder;
 pub use components::{
-    ActionRowBuilder, ChannelSelectBuilder, ComponentsV2Message, CustomButtonBuilder,
-    LinkButtonBuilder, MentionableSelectBuilder, PremiumButtonBuilder, RoleSelectBuilder,
-    SelectMenuBuilder, StringSelectBuilder, UserSelectBuilder,
+    ActionRowBuilder, ChannelSelectBuilder, CollapsibleBuilder, CollapsibleItemBuilder,
+    ComponentsV2Message, CustomButtonBuilder, LinkButtonBuilder, MentionableSelectBuilder,
+    MenuActionItemBuilder, OverflowMenuBuilder, OverflowMenuGroupBuilder, PremiumButtonBuilder,
+    RoleSelectBuilder, SelectMenuBuilder, StringSelectBuilder, UserSelectBuilder,
 };
 pub use container::{
     create_container, create_default_buttons, ContainerBuilder, SeparatorBuilder,
@@ -27,6 +28,6 @@ pub use embed::EmbedBuilder;
 pub use media::{FileBuilder, MediaGalleryBuilder, SectionBuilder, ThumbnailBuilder};
 pub use message::MessageBuilder;
 pub use modal::{
-    CheckboxBuilder, CheckboxGroupBuilder, FileUploadBuilder, LabelBuilder, ModalBuilder,
-    RadioGroupBuilder, TextInputBuilder,
+    CheckboxBuilder, CheckboxGroupBuilder, ColorPickerBuilder, FileUploadBuilder, LabelBuilder,
+    ModalBuilder, RadioGroupBuilder, TextInputBuilder,
 };

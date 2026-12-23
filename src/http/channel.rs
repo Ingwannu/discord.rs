@@ -53,6 +53,7 @@ impl RestClient {
         .await
     }
 
+    /// Channels visible to this bot. A missing channel may be hidden rather than deleted.
     pub async fn get_guild_channels(
         &self,
         guild_id: GuildId,

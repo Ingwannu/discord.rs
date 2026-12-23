@@ -72,10 +72,14 @@ pub use command::{
 #[expect(deprecated, reason = "deliberate re-export of deprecated items")]
 pub use component::MessageSelectDefaultValue;
 pub use component::{
-    MentionableId, MessageComponent, MessageComponentIter, MessageComponentValue,
-    MessageMediaGalleryItem, MessageSelectOption, SelectDefaultValue, UnfurledMediaItem,
+    ContentScanMetadata, MentionableId, MessageCollapsibleItem, MessageComponent,
+    MessageComponentDefault, MessageComponentItem, MessageComponentIter, MessageComponentValue,
+    MessageMediaGalleryItem, MessageOverflowMenuGroup, MessageSelectOption, SelectDefaultValue,
+    UnfurledMediaItem,
 };
-pub use embed::{Embed, EmbedAuthor, EmbedField, EmbedFooter, EmbedMedia, EmbedProvider};
+pub use embed::{
+    Embed, EmbedAudio, EmbedAuthor, EmbedField, EmbedFooter, EmbedMedia, EmbedProvider,
+};
 pub use entity::DiscordModel;
 pub use gateway::{
     Gateway, GatewayBot, RequestChannelInfo, RequestGuildMembers, SessionStartLimit,
@@ -134,6 +138,7 @@ pub use permissions::PermissionsBitField;
 // The permission set type of every model field. Not re-exported here: its
 // public paths are `discordrs::Permissions` and `bitfield::Permissions`.
 use crate::bitfield::Permissions;
+pub use permissions::PermissionsResponse;
 pub use poll::{Poll, PollAnswer, PollAnswerCount, PollAnswerVoters, PollMedia, PollResults};
 pub use presence::{
     Activity, ActivityAssets, ActivityParty, ActivitySecrets, ActivityTimestamps, BotActivity,
@@ -170,13 +175,13 @@ pub use discriminant::{
     EntitlementType, ExplicitContentFilterLevel, ForumLayout, ForumSortOrder, GuildNsfwLevel,
     IntegrationExpireBehavior, InteractionContextType, InteractionResponseType, InteractionType,
     InviteTargetType, InviteTargetUsersJobStatusType, InviteType, KeywordPresetType,
-    MessageActivityType, MessageReferenceType, MessageType, MfaLevel, OnboardingMode,
-    OnboardingPromptType, OverwriteType, PollLayoutType, PremiumTier, ReactionType,
+    MenuActionItemStyle, MessageActivityType, MessageReferenceType, MessageType, MfaLevel,
+    OnboardingMode, OnboardingPromptType, OverwriteType, PollLayoutType, PremiumTier, ReactionType,
     RecurrenceRuleFrequency, RecurrenceRuleMonth, RecurrenceRuleWeekday,
     RoleConnectionMetadataType, ScheduledEventEntityType, ScheduledEventPrivacyLevel,
     ScheduledEventStatus, SeparatorSpacing, SkuAccessType, SkuType, StageInstancePrivacyLevel,
     StatusDisplayType, StickerFormatType, StickerType, SubscriptionStatus, TeamMembershipState,
-    TextInputStyle, UserPremiumType, VerificationLevel, VideoQualityMode,
+    TextInputStyle, ThumbnailSize, UserPremiumType, VerificationLevel, VideoQualityMode,
     VoiceChannelEffectAnimationType, WebhookPayloadType, WebhookType,
 };
 pub use id::{

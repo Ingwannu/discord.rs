@@ -10,7 +10,7 @@ use crate::types::Emoji;
 
 use super::{
     AttachmentId, ButtonStyle, ChannelId, ChannelType, ComponentId, ComponentType, GenericId,
-    RoleId, SeparatorSpacing, SkuId, TextInputStyle, UserId,
+    MenuActionItemStyle, RoleId, SeparatorSpacing, SkuId, TextInputStyle, ThumbnailSize, UserId,
 };
 
 /// A single component attached to a received message, modal, or snapshot.
@@ -90,13 +90,13 @@ pub struct MessageComponent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_length: Option<u64>,
     /// `value`: a string for text inputs (pre-filled or submitted) and
-    /// submitted radio groups, a boolean for submitted checkboxes. `None`
-    /// when absent, and for a radio group submitted with nothing selected
-    /// (`null`). Read it with [`Self::value_str`] / [`Self::value_bool`].
+    /// submitted radio groups, a boolean for submitted checkboxes, or
+    /// an integer for color pickers. `None` when absent or unset (`null`).
+    /// See [`Self::value_str`], [`Self::value_bool`], and [`Self::value_color`].
     // [Decision Log]
     // - 목적과 의도: `null`과 키 생략을 구분해 보존할지(무손실 왕복) 정한다.
     // - 기존 구현 및 제약 조건: `Option`이라 `"value": null`은 `None`이 되고 다시 쓰면 키가
-    //   빠진다. Discord는 라디오 그룹 제출에서만 `value: ?string`(항상 있음, 선택 없음이면
+    //   빠진다. Discord는 라디오 그룹·색상 선택기 제출에서 `value`(항상 있음, 선택 없음이면
     //   null)을 보내고, 다른 종류는 값이 없으면 키를 생략한다. 같은 종류에서 두 상태가 함께
     //   나오지 않고 둘 다 "값 없음"이다. 이 구조체는 수신 모델이고 제출 값은 Discord로 다시
     //   보내지 않는다.
@@ -106,7 +106,7 @@ pub struct MessageComponent {
     // - 다른 대안 대신 이 방식을 선택한 이유: 보존할 의미가 없다. (2)는 모든 독자가 세
     //   상태를 다루게 하고(§3은 패치 DTO와 필수 null 가능 스냅샷 필드용), (3)은 `value_str()`
     //   등과 같은 결과를 내는 상태를 하나 더 만든다. 와이어 형식이 필요한 모달 제출은
-    //   `V2ModalComponent::RadioGroup`이 `value: null`을 그대로 쓴다.
+    //   `V2ModalComponent`의 RadioGroup과 ColorPicker가 `value: null`을 그대로 쓴다.
     // - 장점, 단점 및 영향: 바이트 단위 왕복은 아니다(`null` → 키 생략). 의미 차이는 없다.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<MessageComponentValue>,
@@ -115,10 +115,10 @@ pub struct MessageComponent {
     /// list (nothing selected) is kept apart from an absent field.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub values: Option<Vec<String>>,
-    /// Whether a checkbox starts checked (`default` in modal create
-    /// payloads).
+    /// Initial checkbox state or picker RGB color (`default` in modal
+    /// create payloads). See [`Self::default_checked`] and [`Self::default_color`].
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub default: Option<bool>,
+    pub default: Option<MessageComponentDefault>,
     /// Child components (action rows, sections, containers).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub components: Vec<MessageComponent>,
@@ -140,12 +140,15 @@ pub struct MessageComponent {
     /// File name reported for a file component.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// File size in bytes reported for a file component.
+    /// File size in bytes, or a thumbnail size code (see [`Self::thumbnail_size`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<u64>,
-    /// Items of a media gallery component.
+    /// Media gallery entries or sections of a collapsible layout.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub items: Vec<MessageMediaGalleryItem>,
+    pub items: Vec<MessageComponentItem>,
+    /// A menu's groups are layout wrappers, not interactive components.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<MessageOverflowMenuGroup>,
     /// Whether the media or container is a spoiler.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spoiler: Option<bool>,
@@ -212,6 +215,7 @@ impl MessageComponent {
             name: None,
             size: None,
             items: Vec::new(),
+            groups: Vec::new(),
             spoiler: None,
             divider: None,
             spacing: None,
@@ -234,6 +238,44 @@ impl MessageComponent {
         self.value.as_ref().and_then(MessageComponentValue::as_str)
     }
 
+    /// The initial checkbox state. A picker set to black is a number,
+    /// not an unchecked checkbox.
+    pub fn default_checked(&self) -> Option<bool> {
+        match (self.kind, self.default) {
+            (ComponentType::CHECKBOX, Some(MessageComponentDefault::Bool(checked))) => {
+                Some(checked)
+            }
+            _ => None,
+        }
+    }
+
+    /// The initial color of a color picker, when present and valid.
+    pub fn default_color(&self) -> Option<u32> {
+        match (self.kind, self.default) {
+            (ComponentType::COLOR_PICKER, Some(MessageComponentDefault::Color(rgb)))
+                if rgb <= crate::builders::limits::MAX_ACCENT_COLOR =>
+            {
+                Some(rgb)
+            }
+            _ => None,
+        }
+    }
+
+    /// The selected 24-bit RGB value of a color picker. A missing, unset,
+    /// or malformed selection yields `None`.
+    pub fn value_color(&self) -> Option<u32> {
+        // The wide received model retains unknown numeric fields verbatim.
+        // The direct modal submission decoder reads integers without buffering.
+        match (self.kind, self.value.as_ref()) {
+            (ComponentType::COLOR_PICKER, Some(MessageComponentValue::Other(raw))) => raw
+                .get()
+                .parse::<u32>()
+                .ok()
+                .filter(|&rgb| rgb <= crate::builders::limits::MAX_ACCENT_COLOR),
+            _ => None,
+        }
+    }
+
     /// The boolean `value` of a submitted checkbox (`true` when checked).
     /// `None` when there is none or it is not a boolean.
     pub fn value_bool(&self) -> Option<bool> {
@@ -249,8 +291,43 @@ impl MessageComponent {
         }
     }
 
+    /// A menu item's style. An omitted style means the standard action.
+    pub fn menu_action_item_style(&self) -> Option<MenuActionItemStyle> {
+        (self.kind == ComponentType::MENU_ACTION_ITEM).then(|| {
+            self.style
+                .map_or(MenuActionItemStyle::DEFAULT, MenuActionItemStyle::new)
+        })
+    }
+
+    /// A thumbnail's effective size, without interpreting a file byte count as a style.
+    pub fn thumbnail_size(&self) -> Option<ThumbnailSize> {
+        if self.kind != ComponentType::THUMBNAIL {
+            return None;
+        }
+        match self.size {
+            Some(size) => u8::try_from(size).ok().map(ThumbnailSize::new),
+            None => Some(ThumbnailSize::LARGE_RESPONSIVE),
+        }
+    }
+
+    /// Media items only. Preserves the order of the gallery.
+    pub fn gallery_items(&self) -> impl DoubleEndedIterator<Item = &MessageMediaGalleryItem> {
+        self.items.iter().filter_map(|i| match i {
+            MessageComponentItem::Media(m) => Some(m),
+            _ => None,
+        })
+    }
+
+    /// Expandable items only. The initial expansion state is local to each viewer.
+    pub fn collapsible_items(&self) -> impl DoubleEndedIterator<Item = &MessageCollapsibleItem> {
+        self.items.iter().filter_map(|i| match i {
+            MessageComponentItem::Collapsible(c) => Some(c),
+            _ => None,
+        })
+    }
+
     /// Depth-first iterator over this component and every nested child
-    /// (child `components`, label `component`, and section `accessory`).
+    /// including section accessories, labels, collapsed items and menu actions.
     pub fn iter(&self) -> MessageComponentIter<'_> {
         MessageComponentIter { stack: vec![self] }
     }
@@ -266,6 +343,14 @@ impl<'a> Iterator for MessageComponentIter<'a> {
 
     fn next(&mut self) -> Option<Self::Item> {
         let component = self.stack.pop()?;
+        // Push wrappers in reverse wire order. Wrappers do not have their own
+        // type or ID and must not appear as components in a 40-component tally.
+        for group in component.groups.iter().rev() {
+            self.stack.extend(group.components.iter().rev());
+        }
+        for item in component.collapsible_items().rev() {
+            self.stack.extend(item.components.iter().rev());
+        }
         if let Some(accessory) = component.accessory.as_deref() {
             self.stack.push(accessory);
         }
@@ -279,9 +364,22 @@ impl<'a> Iterator for MessageComponentIter<'a> {
     }
 }
 
+/// The `default` field on a modal input. Its wire type distinguishes a
+/// checkbox's initial state from a color picker's initial RGB color.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+#[non_exhaustive]
+pub enum MessageComponentDefault {
+    /// Whether the checkbox starts checked.
+    Bool(bool),
+    /// The initial RGB integer. [`MessageComponent::default_color`] checks its range.
+    Color(u32),
+}
+
 /// The `value` of a received component, whose JSON type depends on the
 /// component: text inputs and radio groups send a string, a submitted
-/// checkbox sends a boolean.
+/// checkbox sends a boolean, and a color picker sends a number (see
+/// [`MessageComponent::value_color`]).
 ///
 /// Reads and writes the bare JSON value. Any other JSON type (a component
 /// Discord adds later) is kept as JSON text in [`Other`](Self::Other) and
@@ -662,6 +760,18 @@ pub struct UnfurledMediaItem {
     pub content_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attachment_id: Option<AttachmentId>,
+    /// Small placeholder supplied by Discord while the image loads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<String>,
+    /// Version of the placeholder encoding.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub placeholder_version: Option<u64>,
+    /// Media flags such as animation. Unknown bits are preserved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flags: Option<crate::bitfield::UnfurledMediaFlags>,
+    /// May first arrive in a message update after the initial post.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_scan_metadata: Option<ContentScanMetadata>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -673,4 +783,79 @@ pub struct MessageMediaGalleryItem {
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spoiler: Option<bool>,
+}
+
+/// Scan results are optional, even when the media item itself exists.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ContentScanMetadata {
+    /// Flags from the Content Scan Metadata Flags table.
+    pub flags: crate::bitfield::ContentScanFlags,
+}
+
+/// A named disclosure in a received collapsible. This wrapper has no component ID.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MessageCollapsibleItem {
+    /// Plain-text disclosure title.
+    pub label: String,
+    /// Plain-text summary shown even when collapsed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Whether the item starts open, defaulting to false.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expanded: Option<bool>,
+    /// Actual child components, including controls visible when expanded.
+    pub components: Vec<MessageComponent>,
+}
+
+/// One group of actions in a received overflow menu.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MessageOverflowMenuGroup {
+    /// Optional plain-text heading.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Menu action components in presentation order.
+    pub components: Vec<MessageComponent>,
+}
+
+/// Two different layouts use the same `items` key. Unlike a gallery item,
+/// a disclosure has children. Preserve their types even if `type` follows `items`.
+#[derive(Clone, Debug, Serialize)]
+#[serde(untagged)]
+#[non_exhaustive]
+pub enum MessageComponentItem {
+    /// An entry in a media gallery.
+    Media(MessageMediaGalleryItem),
+    /// An expandable group of components.
+    Collapsible(MessageCollapsibleItem),
+}
+
+impl<'de> Deserialize<'de> for MessageComponentItem {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // Avoid speculative untagged parsing of recursive trees. A gallery
+        // with every field defaulted would silently eat all disclosures.
+        #[derive(Deserialize)]
+        struct Item {
+            media: Option<UnfurledMediaItem>,
+            description: Option<String>,
+            spoiler: Option<bool>,
+            label: Option<String>,
+            expanded: Option<bool>,
+            components: Option<Vec<MessageComponent>>,
+        }
+        let item = Item::deserialize(deserializer)?;
+        Ok(if let Some(components) = item.components {
+            Self::Collapsible(MessageCollapsibleItem {
+                label: item.label.unwrap_or_default(),
+                description: item.description,
+                expanded: item.expanded,
+                components,
+            })
+        } else {
+            Self::Media(MessageMediaGalleryItem {
+                media: item.media.unwrap_or_default(),
+                description: item.description,
+                spoiler: item.spoiler,
+            })
+        })
+    }
 }

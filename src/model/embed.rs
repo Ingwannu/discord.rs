@@ -34,6 +34,8 @@ pub struct EmbedFooter {
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 /// Typed Discord API object for `EmbedMedia`.
 pub struct EmbedMedia {
+    /// Omitted by some video previews. Keep the image URL API unchanged.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub url: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proxy_url: Option<String>,
@@ -41,6 +43,39 @@ pub struct EmbedMedia {
     pub height: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub width: Option<u64>,
+    /// MIME type of the image or video.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_type: Option<String>,
+    /// Thumbhash placeholder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<String>,
+    /// Version of the thumbhash placeholder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub placeholder_version: Option<u8>,
+    /// Alternative text for the media.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Image and video flags. Bit 5 means animation here, unlike on the embed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flags: Option<crate::bitfield::EmbedMediaFlags>,
+}
+
+/// Inline audio player from a direct media link (Embed Audio Structure).
+/// Discord generates these previews. None of these are writable embed fields.
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct EmbedAudio {
+    /// Source URL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Proxied URL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy_url: Option<String>,
+    /// Media type of the audio.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_type: Option<String>,
+    /// Media description.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 /// Source site of an embed (Discord docs: Embed Provider Structure), such
@@ -78,6 +113,9 @@ pub struct Embed {
     pub thumbnail: Option<EmbedMedia>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub video: Option<EmbedMedia>,
+    /// Keep audio off the common path for text-only embeds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio: Option<Box<EmbedAudio>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider: Option<EmbedProvider>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -96,6 +134,20 @@ pub struct Embed {
 }
 
 impl Embed {
+    /// Discord-generated audio link preview.
+    pub const KIND_AUDIO: &'static str = "audio";
+
+    /// Whether this embed is an audio preview, even before media arrives.
+    pub fn is_audio_embed(&self) -> bool {
+        self.kind.as_deref() == Some(Self::KIND_AUDIO)
+    }
+
+    /// Typed flags, empty when absent. Inspect the raw field to distinguish
+    /// absence from zero, including when processing a subsequent update.
+    pub fn embed_flags(&self) -> crate::bitfield::EmbedFlags {
+        crate::bitfield::EmbedFlags::from_bits(self.flags.unwrap_or_default())
+    }
+
     /// `type` value of an embed rendered from a website's Component Embed.
     pub const KIND_COMPONENTS: &'static str = "components";
 
@@ -167,5 +219,27 @@ mod tests {
         assert_eq!(from_text.embeds[0].provider, Some(youtube()));
         let from_value: crate::model::Message = serde_json::from_value(data).unwrap();
         assert_eq!(from_value.embeds[0].provider, Some(youtube()));
+    }
+
+    #[test]
+    fn audio_preview_and_optional_video_fields_round_trip() {
+        let audio = json!({"url":"https://example.org/audio.wav","proxy_url":"https://proxy.example.org/audio.wav","content_type":"audio/wav","description":"sound"});
+        let wire = json!({"type":"audio","audio":audio});
+        let embed: Embed = serde_json::from_str(&wire.to_string()).unwrap();
+        assert!(embed.is_audio_embed());
+        assert_eq!(
+            embed.audio.as_deref().unwrap().content_type.as_deref(),
+            Some("audio/wav")
+        );
+        assert_eq!(serde_json::to_value(&embed).unwrap()["audio"], audio);
+        let sparse: Embed = serde_json::from_value(json!({"type":"audio","audio":{}})).unwrap();
+        assert_eq!(sparse.audio, Some(Box::default()));
+        let video = json!({"content_type":"video/webm","description":"clip","placeholder":"abc","placeholder_version":1,"flags":32});
+        let response: Embed =
+            serde_json::from_value(json!({"type":"video","video":video})).unwrap();
+        assert!(!response.is_audio_embed());
+        let wire = serde_json::to_value(response).unwrap();
+        assert_eq!(wire["video"], video);
+        assert!(wire.get("audio").is_none());
     }
 }

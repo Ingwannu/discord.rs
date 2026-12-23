@@ -2138,10 +2138,8 @@ impl ClientBuilder {
     }
 
     /// Sets the IDENTIFY `capabilities` bitfield on the gateway connection
-    /// config, e.g. [`gateway_capabilities::CHANNEL_OBFUSCATION`] to test
-    /// Discord's channel obfuscation before it becomes mandatory.
-    ///
-    /// [`gateway_capabilities::CHANNEL_OBFUSCATION`]: crate::bitfield::gateway_capabilities::CHANNEL_OBFUSCATION
+    /// config. Discord now applies channel obfuscation to all bots. Check
+    /// [`crate::Channel::is_obfuscated`] on received channels.
     pub fn gateway_capabilities(
         mut self,
         capabilities: crate::bitfield::GatewayCapabilities,

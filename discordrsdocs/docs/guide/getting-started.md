@@ -10,7 +10,7 @@
 
 ```toml
 [dependencies]
-discordrs = { version = "3.1.0", features = ["gateway"] }
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0", features = ["gateway"] }
 ```
 
 ## Minimal Typed Gateway Bot

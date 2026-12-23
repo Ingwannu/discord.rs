@@ -1,5 +1,7 @@
 # 파서 API
 
+[4.0 이전 안내](#/ko/guide/migration-4.0) · 선택 해제와 값 0을 구분하려면 get_color_value를 쓴다. 메뉴 작업은 ComponentType::MENU_ACTION_ITEM으로 수신한다.
+
 원본 JSON payload를 타입 구조체로 안전하게 변환합니다.
 
 ## 인터랙션 파서

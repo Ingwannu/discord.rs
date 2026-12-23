@@ -1,6 +1,6 @@
 # 크래시 failover (예고 없이 끝난 프로세스의 세션 이어받기)
 
-작성: 2026-11-11. 기준: main `8f8f70b`(3.2.1 배포본). 브랜치 `feat/crash-failover`, 버전 3.3.0(미배포).
+작성: 2026-11-11. 기준: main `8f8f70b`(3.2.1 배포본). 브랜치 `feat/crash-failover`, 버전 4.0.0(미배포).
 구현 위치: `src/gateway/handoff.rs`(체크포인트: `GatewayHandoff::checkpoint`, `SessionBeacon`,
 `RunningShard`, `DeliveryLedger::resume_point_of`), `src/gateway/client.rs`(세션 공개),
 `src/gateway/bot.rs`(시작 경로와 샤드 런타임 연결), `src/failover.rs`(`Failover`, `Leader`),
@@ -26,7 +26,7 @@ Discord 쪽 조건(Gateway › Resuming, Closing Connections): close 프레임 �
 경우다. 필요한 것은 (1) 죽기 전의 세션 정보를 프로세스 밖에 남기는 것, (2) 다음 프로세스가 정확히 하나만
 나서게 하는 것이다.
 
-## 2. 공개 API (3.3.0)
+## 2. 공개 API (4.0.0)
 
 `gateway` 기능(추가만):
 

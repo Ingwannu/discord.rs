@@ -1,5 +1,7 @@
 # 핵심 타입 및 상수
 
+[4.0 이전 안내](#/ko/guide/migration-4.0) · MessageComponentItem은 갤러리 항목과 접이식 항목을 구분한다. 메뉴 스타일은 menu_action_item_style()로 읽는다.
+
 ## `src/types.rs`
 
 - `ButtonConfig`, `SelectOption`, `Emoji`

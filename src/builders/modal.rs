@@ -11,8 +11,8 @@ use crate::command::validation;
 use crate::error::DiscordError;
 use crate::model::{ComponentId, TextInputStyle};
 use crate::request::{
-    Checkbox, CheckboxGroup, FileUpload, Label, LabelComponent, LegacyTextInputRow, Modal,
-    ModalComponent, RadioGroup, SelectMenu, TextDisplay, TextInput,
+    Checkbox, CheckboxGroup, ColorPicker, FileUpload, Label, LabelComponent, LegacyTextInputRow,
+    Modal, ModalComponent, RadioGroup, SelectMenu, TextDisplay, TextInput,
 };
 use crate::types::SelectOption;
 
@@ -269,6 +269,67 @@ impl CheckboxGroupBuilder {
     }
 }
 
+/// Builds a [`ColorPicker`] for [`ModalBuilder::add_color_picker`].
+///
+/// ```
+/// use discordrs::{ColorPickerBuilder, ModalBuilder};
+///
+/// let picker = ColorPickerBuilder::new("accent")
+///     .default_color(0x58_65_F2)
+///     .required(false);
+/// let modal = ModalBuilder::new("theme", "Theme")
+///     .add_color_picker("Accent", None, picker)
+///     .try_build()
+///     .unwrap();
+/// ```
+#[derive(Clone, Debug)]
+pub struct ColorPickerBuilder {
+    inner: ColorPicker,
+}
+
+impl ColorPickerBuilder {
+    /// Creates a picker identified by `custom_id` in the submitted modal.
+    pub fn new(custom_id: &str) -> Self {
+        Self {
+            inner: ColorPicker::new(custom_id),
+        }
+    }
+
+    /// Sets the initial RGB color, including zero for black.
+    pub fn default_color(mut self, color: u32) -> Self {
+        self.inner.default = Some(color);
+        self
+    }
+
+    /// Sets whether a color is required (Discord defaults to true).
+    pub fn required(mut self, required: bool) -> Self {
+        self.inner.required = Some(required);
+        self
+    }
+
+    /// Sets the numeric component `id`.
+    pub fn id(mut self, id: ComponentId) -> Self {
+        self.inner.id = Some(id);
+        self
+    }
+
+    /// Returns the picker without validating its fields.
+    pub fn build(self) -> ColorPicker {
+        self.inner
+    }
+
+    /// Checks the identifier and default RGB color with [`ColorPicker::validate`].
+    pub fn validate(&self) -> Result<(), DiscordError> {
+        self.inner.validate()
+    }
+
+    /// Validating counterpart to [`Self::build`].
+    pub fn try_build(self) -> Result<ColorPicker, DiscordError> {
+        self.validate()?;
+        Ok(self.build())
+    }
+}
+
 /// Builds a single [`Checkbox`].
 ///
 /// Discord does not let a checkbox be required or disabled; for a box the
@@ -435,6 +496,11 @@ impl LabelBuilder {
         Self::with(label, checkbox_group.build())
     }
 
+    /// A label around a color picker.
+    pub fn with_color_picker(label: &str, picker: ColorPickerBuilder) -> Self {
+        Self::with(label, picker.build())
+    }
+
     /// A label around a checkbox.
     pub fn with_checkbox(label: &str, checkbox: CheckboxBuilder) -> Self {
         Self::with(label, checkbox.build())
@@ -598,6 +664,19 @@ impl ModalBuilder {
         self.inner
             .components
             .push(Self::label(label, description, checkbox.build()).into());
+        self
+    }
+
+    /// Adds a color picker inside its required Label.
+    pub fn add_color_picker(
+        mut self,
+        label: &str,
+        description: Option<&str>,
+        picker: ColorPickerBuilder,
+    ) -> Self {
+        self.inner
+            .components
+            .push(Self::label(label, description, picker.build()).into());
         self
     }
 

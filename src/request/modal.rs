@@ -315,6 +315,8 @@ pub enum LabelComponent {
     CheckboxGroup(CheckboxGroup),
     /// Checkbox (type 23).
     Checkbox(Checkbox),
+    /// Color Picker (type 28).
+    ColorPicker(ColorPicker),
     /// Any input as JSON text, for component types this crate does not
     /// model yet. Sent as written and not inspected by `validate()`.
     Raw(RawComponent),
@@ -368,6 +370,10 @@ impl LabelComponent {
                 seen.input(checkbox.id, &checkbox.custom_id)?;
                 checkbox.validate()
             }
+            Self::ColorPicker(picker) => {
+                seen.input(picker.id, &picker.custom_id)?;
+                picker.validate()
+            }
             Self::Raw(_) => Ok(()),
         }
     }
@@ -386,6 +392,7 @@ impl Serialize for LabelComponent {
             Self::RadioGroup(group) => group.serialize(serializer),
             Self::CheckboxGroup(group) => group.serialize(serializer),
             Self::Checkbox(checkbox) => checkbox.serialize(serializer),
+            Self::ColorPicker(picker) => picker.serialize(serializer),
             Self::Raw(raw) => raw.serialize(serializer),
         }
     }
@@ -455,6 +462,12 @@ impl From<RadioGroup> for LabelComponent {
 impl From<CheckboxGroup> for LabelComponent {
     fn from(group: CheckboxGroup) -> Self {
         Self::CheckboxGroup(group)
+    }
+}
+
+impl From<ColorPicker> for LabelComponent {
+    fn from(picker: ColorPicker) -> Self {
+        Self::ColorPicker(picker)
     }
 }
 
@@ -1115,6 +1128,84 @@ impl Serialize for Checkbox {
         map.serialize_entry("type", &ComponentType::CHECKBOX)?;
         serialize_some(&mut map, "id", &self.id)?;
         map.serialize_entry("custom_id", &self.custom_id)?;
+        serialize_some(&mut map, "default", &self.default)?;
+        map.end()
+    }
+}
+
+/// A Color Picker (type 28) for a modal [`Label`]. Discord accepts opaque
+/// RGB colors only. See [Color Picker Structure](https://docs.discord.com/developers/components/reference#color-picker).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ColorPicker {
+    /// Optional component identifier, unique within the modal.
+    pub id: Option<ComponentId>,
+    /// Identifier returned with the submission, 1-100 characters.
+    pub custom_id: String,
+    /// Whether a selection is required. Discord defaults to true.
+    pub required: Option<bool>,
+    /// Pre-selected RGB color, from black (`0`) to white (`0xFF_FFFF`).
+    pub default: Option<u32>,
+}
+
+impl ColorPicker {
+    /// A picker with no initial color.
+    pub fn new(custom_id: impl Into<String>) -> Self {
+        Self {
+            id: None,
+            custom_id: custom_id.into(),
+            required: None,
+            default: None,
+        }
+    }
+
+    /// Sets the component `id`.
+    pub fn id(mut self, id: ComponentId) -> Self {
+        self.id = Some(id);
+        self
+    }
+
+    /// Allows an unset submission when false.
+    pub fn required(mut self, required: bool) -> Self {
+        self.required = Some(required);
+        self
+    }
+
+    /// Sets the initial color (wire key `default`).
+    pub fn default_color(mut self, color: u32) -> Self {
+        self.default = Some(color);
+        self
+    }
+
+    /// Checks `custom_id` and the 24-bit RGB range. Never truncate alpha
+    /// bits silently: a caller passing RGBA would get a different color.
+    pub fn validate(&self) -> Result<(), DiscordError> {
+        validation::ensure_len(
+            "color picker custom_id",
+            &self.custom_id,
+            1,
+            MAX_CUSTOM_ID_LENGTH,
+        )?;
+        if let Some(color) = self
+            .default
+            .filter(|&color| color > limits::MAX_ACCENT_COLOR)
+        {
+            return Err(DiscordError::model(format!(
+                "color picker default must be at most 0x{:06X}, got 0x{color:X}",
+                limits::MAX_ACCENT_COLOR
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl Serialize for ColorPicker {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(None)?;
+        map.serialize_entry("type", &ComponentType::COLOR_PICKER)?;
+        serialize_some(&mut map, "id", &self.id)?;
+        map.serialize_entry("custom_id", &self.custom_id)?;
+        serialize_some(&mut map, "required", &self.required)?;
         serialize_some(&mut map, "default", &self.default)?;
         map.end()
     }

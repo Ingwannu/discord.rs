@@ -48,6 +48,7 @@ use crate::request::{
     ModifyGuild, ModifyGuildMember, ModifyGuildRole,
 };
 use crate::request::{CreateMessage, EditMessage, ModifyChannel, StartThreadFromMessage};
+use crate::types::Emoji;
 
 /// Discord CDN base used by the synchronous URL helpers.
 const CDN_BASE: &str = "https://cdn.discordapp.com";
@@ -86,13 +87,107 @@ fn timeout_body(until: Option<String>) -> ModifyGuildMember {
     }
 }
 
-/// Formats a CDN asset URL such as `/icons/{id}/{hash}.png?size=128`,
-/// switching to `.gif` for animated hashes (prefixed with `a_`).
+/// Output requested from the Discord CDN (Reference / Image Formatting).
+/// Static WebP and AVIF return a still frame. Choose the corresponding
+/// animated variant to preserve motion when the underlying asset supports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CdnImageFormat {
+    /// Lossless PNG.
+    Png,
+    /// JPEG with the `.jpg` extension.
+    Jpeg,
+    /// Static WebP.
+    WebP,
+    /// Animated WebP.
+    AnimatedWebP,
+    /// Static AVIF.
+    Avif,
+    /// Animated AVIF.
+    AnimatedAvif,
+    /// GIF. Animated images originally uploaded as AVIF or WebP may lose quality.
+    Gif,
+}
+
+impl CdnImageFormat {
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpg",
+            Self::WebP | Self::AnimatedWebP => "webp",
+            Self::Avif | Self::AnimatedAvif => "avif",
+            Self::Gif => "gif",
+        }
+    }
+
+    // The historical helpers keep selecting GIF for animated hashes.
+    fn legacy(hash: &str) -> Self {
+        if hash.starts_with("a_") {
+            Self::Gif
+        } else {
+            Self::Png
+        }
+    }
+
+    fn render(self, path: impl std::fmt::Display, size: Option<u16>) -> String {
+        let ext = self.extension();
+        let animated = matches!(self, Self::AnimatedAvif | Self::AnimatedWebP);
+        match (size, animated) {
+            (None, false) => format!("{CDN_BASE}/{path}.{ext}"),
+            (None, true) => format!("{CDN_BASE}/{path}.{ext}?animated=true"),
+            (Some(px), false) => format!("{CDN_BASE}/{path}.{ext}?size={px}"),
+            (Some(px), true) => format!("{CDN_BASE}/{path}.{ext}?size={px}&animated=true"),
+        }
+    }
+}
+
+/// Formats a CDN asset URL such as `/icons/{id}/{hash}.png?size=128`.
 fn cdn_asset_url<M: IdMarker>(kind: &str, id: Id<M>, hash: &str, size: Option<u16>) -> String {
-    let ext = if hash.starts_with("a_") { "gif" } else { "png" };
-    match size {
-        Some(size) => format!("{CDN_BASE}/{kind}/{id}/{hash}.{ext}?size={size}"),
-        None => format!("{CDN_BASE}/{kind}/{id}/{hash}.{ext}"),
+    CdnImageFormat::legacy(hash).render(format_args!("{kind}/{id}/{hash}"), size)
+}
+
+impl Emoji {
+    /// A custom emoji can use AVIF or animated AVIF even without an asset hash.
+    /// Unicode emoji have no CDN URL.
+    pub fn image_url_with_format(
+        &self,
+        format: CdnImageFormat,
+        size: Option<u16>,
+    ) -> Option<String> {
+        let id = self.id?;
+        Some(format.render(format_args!("emojis/{id}"), size))
+    }
+}
+
+impl Member {
+    /// Guild-specific avatar. A partial member without a user ID has no resolvable URL.
+    pub fn avatar_url_with_format(
+        &self,
+        guild: GuildId,
+        format: CdnImageFormat,
+        size: Option<u16>,
+    ) -> Option<String> {
+        let id = self.user.as_ref()?.id;
+        let hash = self.avatar.as_deref()?;
+        Some(format.render(
+            format_args!("guilds/{guild}/users/{id}/avatars/{hash}"),
+            size,
+        ))
+    }
+
+    /// Guild-specific banner for a member with a user ID.
+    pub fn banner_url_with_format(
+        &self,
+        guild: GuildId,
+        format: CdnImageFormat,
+        size: Option<u16>,
+    ) -> Option<String> {
+        let id = self.user.as_ref()?.id;
+        let hash = self.banner.as_deref()?;
+        Some(format.render(
+            format_args!("guilds/{guild}/users/{id}/banners/{hash}"),
+            size,
+        ))
     }
 }
 
@@ -460,12 +555,36 @@ impl Guild {
         http.modify_guild_mfa_level(self.id, level).await
     }
 
+    /// Requests this icon in an explicit CDN format. For resizing, Discord
+    /// accepts powers of two from 16 through 4096 pixels.
+    pub fn icon_url_with_format(
+        &self,
+        format: CdnImageFormat,
+        size: Option<u16>,
+    ) -> Option<String> {
+        self.icon
+            .as_deref()
+            .map(|hash| format.render(format_args!("icons/{}/{hash}", self.id), size))
+    }
+
     /// Returns the CDN URL of this guild's icon (`.gif` when animated), or
     /// `None` when the guild has no icon.
     pub fn icon_url(&self, size: Option<u16>) -> Option<String> {
         self.icon
             .as_deref()
             .map(|hash| cdn_asset_url("icons", self.id, hash, size))
+    }
+
+    /// Requests this banner in an explicit CDN format. For resizing, Discord
+    /// accepts powers of two from 16 through 4096 pixels.
+    pub fn banner_url_with_format(
+        &self,
+        format: CdnImageFormat,
+        size: Option<u16>,
+    ) -> Option<String> {
+        self.banner
+            .as_deref()
+            .map(|hash| format.render(format_args!("banners/{}/{hash}", self.id), size))
     }
 
     /// Returns the CDN URL of this guild's banner (`.gif` when animated), or
@@ -640,12 +759,36 @@ impl User {
         format!("<@{}>", self.id)
     }
 
+    /// Requests this avatar in an explicit CDN format. For resizing, Discord
+    /// accepts powers of two from 16 through 4096 pixels.
+    pub fn avatar_url_with_format(
+        &self,
+        format: CdnImageFormat,
+        size: Option<u16>,
+    ) -> Option<String> {
+        self.avatar
+            .as_deref()
+            .map(|hash| format.render(format_args!("avatars/{}/{hash}", self.id), size))
+    }
+
     /// Returns the CDN URL of this user's avatar (`.gif` when animated), or
     /// `None` when they have no custom avatar.
     pub fn avatar_url(&self, size: Option<u16>) -> Option<String> {
         self.avatar
             .as_deref()
             .map(|hash| cdn_asset_url("avatars", self.id, hash, size))
+    }
+
+    /// Requests this banner in an explicit CDN format. For resizing, Discord
+    /// accepts powers of two from 16 through 4096 pixels.
+    pub fn banner_url_with_format(
+        &self,
+        format: CdnImageFormat,
+        size: Option<u16>,
+    ) -> Option<String> {
+        self.banner
+            .as_deref()
+            .map(|hash| format.render(format_args!("banners/{}/{hash}", self.id), size))
     }
 
     /// Returns the user's default embed avatar URL,
@@ -656,6 +799,17 @@ impl User {
             "{CDN_BASE}/embed/avatars/{}.png",
             default_avatar_index(self)
         )
+    }
+
+    /// Requests the custom avatar in the chosen format. Default avatars
+    /// are always PNG and do not have a configurable size.
+    pub fn display_avatar_url_with_format(
+        &self,
+        format: CdnImageFormat,
+        size: Option<u16>,
+    ) -> String {
+        self.avatar_url_with_format(format, size)
+            .unwrap_or_else(|| self.default_avatar_url())
     }
 
     /// Returns the avatar shown for this user: their custom avatar, or the
@@ -992,5 +1146,80 @@ mod tests {
             u.display_avatar_url(Some(128)),
             "https://cdn.discordapp.com/embed/avatars/1.png"
         );
+    }
+
+    #[test]
+    fn explicit_cdn_formats_cover_animated_queries_and_missing_assets() {
+        use CdnImageFormat::*;
+        let mut person = user(42);
+        person.avatar = None;
+        assert_eq!(
+            person.display_avatar_url_with_format(Avif, Some(128)),
+            person.default_avatar_url()
+        );
+        person.avatar = Some("a_ava".into());
+        person.banner = Some("banner".into());
+        for (format, suffix) in [
+            (Png, "png"),
+            (Jpeg, "jpg"),
+            (WebP, "webp"),
+            (AnimatedWebP, "webp?animated=true"),
+            (Avif, "avif"),
+            (AnimatedAvif, "avif?animated=true"),
+            (Gif, "gif"),
+        ] {
+            assert_eq!(
+                person.display_avatar_url_with_format(format, None),
+                format!("{CDN_BASE}/avatars/42/a_ava.{suffix}")
+            );
+        }
+        assert_eq!(
+            person.banner_url_with_format(Avif, Some(512)),
+            Some(format!("{CDN_BASE}/banners/42/banner.avif?size=512"))
+        );
+        let guild = Guild {
+            id: test_id(555),
+            icon: Some("a_icon".into()),
+            banner: Some("poster".into()),
+            ..Guild::fixture()
+        };
+        assert_eq!(
+            guild.icon_url_with_format(AnimatedAvif, Some(128)),
+            Some(format!(
+                "{CDN_BASE}/icons/555/a_icon.avif?size=128&animated=true"
+            ))
+        );
+        assert_eq!(
+            guild.banner_url_with_format(Avif, None),
+            Some(format!("{CDN_BASE}/banners/555/poster.avif"))
+        );
+        let mut member = Member {
+            avatar: Some("face".into()),
+            banner: Some("cover".into()),
+            ..Member::default()
+        };
+        assert!(member
+            .avatar_url_with_format(guild.id, Avif, None)
+            .is_none());
+        member.user = Some(std::sync::Arc::new(person));
+        assert_eq!(
+            member.avatar_url_with_format(guild.id, Avif, None),
+            Some(format!("{CDN_BASE}/guilds/555/users/42/avatars/face.avif"))
+        );
+        assert_eq!(
+            member.banner_url_with_format(guild.id, Avif, None),
+            Some(format!("{CDN_BASE}/guilds/555/users/42/banners/cover.avif"))
+        );
+        let emoji = Emoji {
+            id: Some(test_id(1)),
+            ..Emoji::default()
+        };
+        assert_eq!(
+            emoji.image_url_with_format(AnimatedAvif, None),
+            Some(format!("{CDN_BASE}/emojis/1.avif?animated=true"))
+        );
+        assert!(Emoji::unicode("✅")
+            .image_url_with_format(Avif, None)
+            .is_none());
     }
 }

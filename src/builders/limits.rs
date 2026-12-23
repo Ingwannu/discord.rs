@@ -19,6 +19,20 @@
 /// checkbox group, and checkbox structures each say "Developer-defined
 /// identifier for the input; 1-100 characters".
 pub(crate) const MAX_CUSTOM_ID_LENGTH: usize = 100;
+/// Collapsible Structure, items per layout.
+pub(crate) const MAX_COLLAPSIBLE_ITEMS: usize = 10;
+/// Collapsible Item Structure, for both label and optional description.
+pub(crate) const MAX_COLLAPSIBLE_ITEM_TEXT_LENGTH: usize = 100;
+/// Overflow Menu Structure, nonempty groups per menu.
+pub(crate) const MAX_OVERFLOW_MENU_GROUPS: usize = 8;
+/// Overflow Menu Structure, actions across all groups combined.
+pub(crate) const MAX_MENU_ACTION_ITEMS: usize = 8;
+/// Overflow Menu Group and Menu Action Item Structure, label lengths.
+pub(crate) const MAX_MENU_LABEL_LENGTH: usize = 80;
+/// Menu Action Item Structure, optional description length.
+pub(crate) const MAX_MENU_DESCRIPTION_LENGTH: usize = 100;
+/// Menu Action Item Structure, link URL length.
+pub(crate) const MAX_MENU_URL_LENGTH: usize = 512;
 /// Button labels: up to 80 characters.
 pub(crate) const MAX_BUTTON_LABEL_LENGTH: usize = 80;
 /// Components in one action row: 1-5 (five buttons, or one select menu or
@@ -134,8 +148,8 @@ pub(crate) const MAX_LEGACY_ACTION_ROWS: usize = 5;
 /// Link button `url`: "URL for link-style buttons; max 512 characters"
 /// (Button Structure).
 pub(crate) const MAX_BUTTON_URL_LENGTH: usize = 512;
-/// Container `accent_color`: "RGB from `0x000000` to `0xFFFFFF`" (Container
-/// Structure).
+/// Container accent and Color Picker default/submit value (Component Reference).
+/// Both are opaque 24-bit RGB values.
 pub(crate) const MAX_ACCENT_COLOR: u32 = 0xFF_FFFF;
 /// Attachment `description`: "description (alt text) for the file (max 1024
 /// characters)" (Attachment Request Structure).

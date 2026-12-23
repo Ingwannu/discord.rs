@@ -1,5 +1,7 @@
 # Models and Constants
 
+[4.0 migration](#/docs/guide/migration-4.0) · MessageComponentItem distinguishes gallery items from collapsible items. Use the typed accessor for the style of a menu action.
+
 ## Typed Models
 
 The typed surface is centered on:

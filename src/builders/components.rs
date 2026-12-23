@@ -10,7 +10,7 @@
 //! one set of optional fields; it is deprecated in favour of
 //! [`CustomButtonBuilder`], [`LinkButtonBuilder`], and
 //! [`PremiumButtonBuilder`], and converts to a [`Button`] only through a
-//! fallible conversion. [`ActionRowBuilder`] builds a row of buttons; a
+//! fallible conversion. [`ActionRowBuilder`] builds a row of buttons and menus; a
 //! select menu row is the select builder itself, passed wherever an action
 //! row is accepted (`impl Into<ActionRow>`), so a row mixing buttons and a
 //! select menu does not compile. [`SelectMenuBuilder`]'s constructors return
@@ -24,9 +24,10 @@ use crate::model::{
     ButtonStyle, ChannelId, ChannelType, ComponentId, MentionableId, RoleId, SkuId, UserId,
 };
 use crate::request::{
-    ActionRow, Button, ButtonRow, ChannelSelect, Component, CustomButton, LinkButton,
-    MentionableSelect, PremiumButton, RoleSelect, SectionAccessory, SelectMenu, StringSelect,
-    UserSelect,
+    ActionRow, Button, ButtonRow, ChannelSelect, Collapsible, CollapsibleItem,
+    CollapsibleItemComponent, Component, CustomButton, LinkButton, MentionableSelect,
+    MenuActionItem, MenuActionTarget, MixedRow, OverflowMenu, OverflowMenuGroup, PremiumButton,
+    RoleSelect, RowAction, SectionAccessory, SelectMenu, StringSelect, UserSelect,
 };
 use crate::types::{Emoji, SelectOption};
 
@@ -403,14 +404,27 @@ impl TryFrom<ButtonBuilder> for Button {
 // Action rows
 // ---------------------------------------------------------------------------
 
-/// Builds an action row of 1-5 buttons.
-///
-/// A row holds buttons or one select menu, never both. For a select menu
-/// row pass the [`SelectMenuBuilder`] (or a [`SelectMenu`]) wherever an
+/// Builds a row of one to five buttons and overflow menus combined.
+/// For a select menu row pass the select builder directly wherever an
 /// action row is accepted.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct ActionRowBuilder {
-    inner: ButtonRow,
+    // Preserve the legacy button-only model and its allocation on the common path.
+    inner: RowContents,
+}
+
+#[derive(Clone, Debug)]
+enum RowContents {
+    Buttons(ButtonRow),
+    Mixed(MixedRow),
+}
+
+impl Default for ActionRowBuilder {
+    fn default() -> Self {
+        Self {
+            inner: RowContents::Buttons(ButtonRow::new()),
+        }
+    }
 }
 
 impl ActionRowBuilder {
@@ -419,30 +433,53 @@ impl ActionRowBuilder {
         Self::default()
     }
 
-    /// Appends a button: a [`CustomButtonBuilder`], [`LinkButtonBuilder`],
-    /// [`PremiumButtonBuilder`], or a typed button.
+    /// Appends a button after any previously added buttons and menus.
     pub fn add_button(mut self, button: impl Into<Button>) -> Self {
-        self.inner.buttons.push(button.into());
+        match &mut self.inner {
+            RowContents::Buttons(row) => row.buttons.push(button.into()),
+            RowContents::Mixed(row) => row.components.push(RowAction::Button(button.into())),
+        }
         self
     }
 
-    /// Sets the row's component `id`.
+    /// Appends an overflow menu. This row now requires Components V2.
+    pub fn add_overflow_menu(mut self, menu: impl Into<OverflowMenu>) -> Self {
+        self.inner = match self.inner {
+            RowContents::Buttons(row) => RowContents::Mixed(MixedRow::new(row, menu)),
+            RowContents::Mixed(mut row) => {
+                row.components.push(RowAction::OverflowMenu(menu.into()));
+                RowContents::Mixed(row)
+            }
+        };
+        self
+    }
+
+    /// Sets the row's component ID.
     pub fn id(mut self, id: ComponentId) -> Self {
-        self.inner.id = Some(id);
+        match &mut self.inner {
+            RowContents::Buttons(row) => row.id = Some(id),
+            RowContents::Mixed(row) => row.id = Some(id),
+        }
         self
     }
 
     /// The row, without checking limits.
     pub fn build(self) -> ActionRow {
-        ActionRow::Buttons(self.inner)
+        match self.inner {
+            RowContents::Buttons(row) => row.into(),
+            RowContents::Mixed(row) => row.into(),
+        }
     }
 
-    /// Checks the row against Discord's limits: 1-5 buttons, each valid.
+    /// Checks the row and all nested actions.
     pub fn validate(&self) -> Result<(), DiscordError> {
-        self.inner.validate()
+        match &self.inner {
+            RowContents::Buttons(row) => row.validate(),
+            RowContents::Mixed(row) => row.validate(),
+        }
     }
 
-    /// [`Self::build`] after [`Self::validate`].
+    /// Builds a validated row.
     pub fn try_build(self) -> Result<ActionRow, DiscordError> {
         self.validate()?;
         Ok(self.build())
@@ -768,6 +805,11 @@ impl ComponentsV2Message {
         Self::default()
     }
 
+    /// Appends a top-level collapsible.
+    pub fn add_collapsible(self, layout: impl Into<Collapsible>) -> Self {
+        self.add_component(layout.into())
+    }
+
     /// Appends a container.
     pub fn add_container(mut self, container: ContainerBuilder) -> Self {
         self.components.push(container.build().into());
@@ -836,6 +878,196 @@ impl ComponentsV2Message {
     pub fn try_build(self) -> Result<Vec<Component>, DiscordError> {
         self.validate()?;
         Ok(self.components)
+    }
+}
+
+// All of these builders own the exact request value they serialize. This
+// keeps the limits in one place, including for manually constructed trees.
+macro_rules! layout_builder {
+    ($name:ident, $ty:ident) => {
+        #[doc = concat!("Builds a [`", stringify!($ty), "`].")]
+        #[derive(Clone, Debug)]
+        pub struct $name {
+            inner: $ty,
+        }
+        impl $name {
+            /// Returns the request model without checking limits.
+            pub fn build(self) -> $ty {
+                self.inner
+            }
+            /// Checks this value and its descendants.
+            pub fn validate(&self) -> Result<(), DiscordError> {
+                self.inner.validate()
+            }
+            /// Returns the request model after validation.
+            pub fn try_build(self) -> Result<$ty, DiscordError> {
+                self.validate()?;
+                Ok(self.inner)
+            }
+        }
+        impl From<$name> for $ty {
+            fn from(builder: $name) -> Self {
+                builder.build()
+            }
+        }
+    };
+}
+layout_builder!(CollapsibleBuilder, Collapsible);
+layout_builder!(CollapsibleItemBuilder, CollapsibleItem);
+layout_builder!(OverflowMenuBuilder, OverflowMenu);
+layout_builder!(OverflowMenuGroupBuilder, OverflowMenuGroup);
+layout_builder!(MenuActionItemBuilder, MenuActionItem);
+
+macro_rules! empty_layout {
+    ($($name:ident),*) => {$(
+        impl Default for $name {
+            fn default() -> Self {
+                Self { inner: Default::default() }
+            }
+        }
+        impl $name {
+            /// Starts an empty layout.
+            pub fn new() -> Self {
+                Self::default()
+            }
+        }
+    )*};
+}
+empty_layout!(
+    CollapsibleBuilder,
+    OverflowMenuBuilder,
+    OverflowMenuGroupBuilder
+);
+
+macro_rules! layout_id {
+    ($($name:ident),*) => {$(
+        impl $name {
+            /// Sets the message-scoped component ID.
+            pub fn id(mut self, id: ComponentId) -> Self {
+                self.inner.id = Some(id);
+                self
+            }
+        }
+    )*};
+}
+layout_id!(
+    CollapsibleBuilder,
+    OverflowMenuBuilder,
+    MenuActionItemBuilder
+);
+
+impl CollapsibleBuilder {
+    /// Adds one expandable heading, up to ten.
+    pub fn add_item(mut self, item: impl Into<CollapsibleItem>) -> Self {
+        self.inner.items.push(item.into());
+        self
+    }
+}
+impl CollapsibleItemBuilder {
+    /// Starts a collapsed item with a plain text heading.
+    pub fn new(label: impl Into<String>) -> Self {
+        Self {
+            inner: CollapsibleItem::new(label),
+        }
+    }
+
+    /// Optional second line of plain text.
+    pub fn description(mut self, description: impl Into<String>) -> Self {
+        self.inner.description = Some(description.into());
+        self
+    }
+    /// Whether to expand this item when first rendered.
+    pub fn expanded(mut self, expanded: bool) -> Self {
+        self.inner.expanded = Some(expanded);
+        self
+    }
+    /// Appends any component allowed inside this item.
+    pub fn add_component(mut self, child: impl Into<CollapsibleItemComponent>) -> Self {
+        self.inner.components.push(child.into());
+        self
+    }
+    /// Adds Markdown text.
+    pub fn add_text_display(self, text: TextDisplayBuilder) -> Self {
+        self.add_component(text.build())
+    }
+    /// Adds a row of buttons or menus, or a select row.
+    pub fn add_action_row(self, row: impl Into<ActionRow>) -> Self {
+        self.add_component(row.into())
+    }
+    /// Adds a section and its accessory.
+    pub fn add_section(self, section: SectionBuilder<SectionAccessory>) -> Self {
+        self.add_component(section.build())
+    }
+    /// Adds a media gallery.
+    pub fn add_media_gallery(self, gallery: MediaGalleryBuilder) -> Self {
+        self.add_component(gallery.build())
+    }
+    /// Adds an uploaded file.
+    pub fn add_file(self, file: FileBuilder) -> Self {
+        self.add_component(file.build())
+    }
+    /// Adds a separator.
+    pub fn add_separator(self, separator: SeparatorBuilder) -> Self {
+        self.add_component(separator.build())
+    }
+}
+
+impl OverflowMenuBuilder {
+    /// Appends a group. The total across all groups is limited to eight actions.
+    pub fn add_group(mut self, group: impl Into<OverflowMenuGroup>) -> Self {
+        self.inner.groups.push(group.into());
+        self
+    }
+}
+impl OverflowMenuGroupBuilder {
+    /// Sets the optional group heading.
+    pub fn label(mut self, label: impl Into<String>) -> Self {
+        self.inner.label = Some(label.into());
+        self
+    }
+    /// Adds an interaction or link action.
+    pub fn add_item(mut self, item: impl Into<MenuActionItem>) -> Self {
+        self.inner.components.push(item.into());
+        self
+    }
+}
+impl MenuActionItemBuilder {
+    /// A standard action. Discord sends the custom ID on click.
+    pub fn new(custom_id: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            inner: MenuActionItem::new(MenuActionTarget::Default(custom_id.into()), label),
+        }
+    }
+    /// A destructive action. Discord sends the custom ID on click.
+    pub fn danger(custom_id: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            inner: MenuActionItem::new(MenuActionTarget::Danger(custom_id.into()), label),
+        }
+    }
+    /// A link. Discord opens the URL locally without sending an interaction.
+    pub fn link(url: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            inner: MenuActionItem::new(MenuActionTarget::Link(url.into()), label),
+        }
+    }
+    /// Sets the secondary text.
+    pub fn description(mut self, description: impl Into<String>) -> Self {
+        self.inner.description = Some(description.into());
+        self
+    }
+    /// Sets a custom or Unicode emoji.
+    pub fn emoji(mut self, emoji: Emoji) -> Self {
+        self.inner.emoji = Some(emoji);
+        self
+    }
+    /// Sets a Unicode emoji.
+    pub fn emoji_unicode(self, emoji: &str) -> Self {
+        self.emoji(Emoji::unicode(emoji))
+    }
+    /// Disables or enables this item.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.inner.disabled = Some(disabled);
+        self
     }
 }
 

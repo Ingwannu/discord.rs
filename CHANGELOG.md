@@ -4,7 +4,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## 3.3.0 - Unreleased
+## 4.0.0 - Unreleased
+
+- Collapsible items, overflow menus and action items, thumbnail sizes and modal color pickers. Builders, inbound iteration, response validation and interaction parsing use typed data.
+- Guild and channel permission lookups for members and roles. The route checker covers 238 documented method/path pairs and 79 gateway dispatches at discord-api-docs 5d4d536.
+- Message actor, audio embeds, media scan flags, AVIF CDN formatting and channel/role reorder audit events.
+
+### Changed
+- This is a Git-only major version. Received `MessageComponent.items` now distinguishes gallery items from expandable items. Use `gallery_items()` or `collapsible_items()`. Checkbox and color defaults use `MessageComponentDefault`. Update exhaustive modal matches and full model literals as described in the [migration guide](discordrsdocs/docs/guide/migration-4.0.md).
 
 ### Added
 - **Crash failover**: a bot whose process ends without notice (a crash, `SIGKILL`, out of memory) is taken over by a waiting process that RESUMEs its gateway sessions instead of identifying, so the bot does not go offline, no session start is spent, and Discord replays the events that arrived in between. Until now a session could only be passed on by a process that stopped on request (`GatewayHandoff::request`).
@@ -19,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Not verified against Discord yet: the tests run three processes' worth of clients against the local gateway harness (stop without a close frame, RESUME from the checkpoint, replay) and kill a real child process that holds the lock.
 
 ### Migration notes
-- Nothing to change: `checkpoint()` and the `failover` feature are additions, and a client without them behaves as in 3.2.1.
+- Gateway checkpointing and failover are opt-in. See the 4.0 migration guide for model changes.
 
 ## 3.2.1 - 2026-11-11
 

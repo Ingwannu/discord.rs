@@ -40,7 +40,7 @@ use super::component::{
 };
 use crate::command::validation::char_count;
 use crate::error::DiscordError;
-use crate::model::discriminant::{ButtonStyle, ComponentType, SeparatorSpacing};
+use crate::model::discriminant::{ButtonStyle, ComponentType, SeparatorSpacing, ThumbnailSize};
 use crate::model::{ComponentId, Nullable, NullablePatch, Patch};
 use crate::types::Emoji;
 
@@ -780,6 +780,8 @@ pub struct PreviewThumbnail {
     pub description: NullablePatch<String>,
     /// Whether the thumbnail is blurred as a spoiler.
     pub spoiler: Option<bool>,
+    /// Optional thumbnail size, defaulting to large responsive.
+    pub size: Option<ThumbnailSize>,
 }
 
 impl PreviewThumbnail {
@@ -790,6 +792,7 @@ impl PreviewThumbnail {
             url: url.into(),
             description: Patch::Missing,
             spoiler: None,
+            size: None,
         }
     }
 
@@ -811,8 +814,22 @@ impl PreviewThumbnail {
         self
     }
 
+    /// Sets the display size, including responsive sizing.
+    pub fn size(mut self, size: ThumbnailSize) -> Self {
+        self.size = Some(size);
+        self
+    }
+
     fn check(&self, path: &str, tally: &mut Tally) -> Result<(), ComponentEmbedError> {
         tally.component(self.id, path)?;
+        if let Some(size) = self.size {
+            if size.name().is_none() {
+                return Err(ComponentEmbedError::InvalidPayload {
+                    path: format!("{path}.size"),
+                    reason: format!("unknown thumbnail size {}", size.get()),
+                });
+            }
+        }
         check_media(
             path,
             &self.url,
@@ -829,6 +846,7 @@ impl Serialize for PreviewThumbnail {
         map.serialize_entry("media", &MediaRef { url: &self.url })?;
         serialize_present(&mut map, "description", &self.description)?;
         serialize_some(&mut map, "spoiler", &self.spoiler)?;
+        serialize_some(&mut map, "size", &self.size)?;
         map.end()
     }
 }
@@ -1395,6 +1413,10 @@ fn component_name(component_type: u64) -> &'static str {
         ComponentType::FILE => "file",
         ComponentType::SEPARATOR => "separator",
         ComponentType::CONTAINER => "container",
+        ComponentType::COLLAPSIBLE => "collapsible",
+        ComponentType::OVERFLOW_MENU => "overflow menu",
+        ComponentType::MENU_ACTION_ITEM => "menu action item",
+        ComponentType::COLOR_PICKER => "color picker",
         _ => "unknown component",
     }
 }
@@ -1512,7 +1534,7 @@ fn escape_attribute(value: &str) -> String {
 
 /// Converts the message builders' container. Fails on anything a component
 /// embed cannot carry instead of dropping it: buttons with a `custom_id` or
-/// a premium SKU, select menus, files, nested containers, and raw
+/// a premium SKU, select and overflow menus, collapsibles, files, and raw
 /// components that are not preview-safe. Limits are not checked here; call
 /// [`ComponentEmbed::validate`] or let [`ComponentEmbed::to_json`] do it.
 impl TryFrom<ContainerBuilder> for PreviewContainer {
@@ -1580,6 +1602,35 @@ fn convert_child(
                     .collect::<Result<Vec<_>, _>>()?,
             })
         }
+        ContainerComponent::Collapsible(_) => {
+            return Err(ComponentEmbedError::UnsupportedComponent {
+                path: path.to_owned(),
+                component_type: u64::from(ComponentType::COLLAPSIBLE.get()),
+                allowed: CONTAINER_CHILDREN,
+            });
+        }
+        ContainerComponent::ActionRow(ActionRow::Mixed(row)) => {
+            let mut buttons = Vec::with_capacity(row.components.len());
+            for (index, action) in row.components.into_iter().enumerate() {
+                let child = format!("{path}.components[{index}]");
+                match action {
+                    super::component::RowAction::Button(button) => {
+                        buttons.push(convert_button(button, &child)?)
+                    }
+                    super::component::RowAction::OverflowMenu(_) => {
+                        return Err(ComponentEmbedError::UnsupportedComponent {
+                            path: child,
+                            component_type: u64::from(ComponentType::OVERFLOW_MENU.get()),
+                            allowed: "a link button",
+                        })
+                    }
+                }
+            }
+            PreviewComponent::ActionRow(PreviewActionRow {
+                id: row.id,
+                buttons,
+            })
+        }
         ContainerComponent::ActionRow(ActionRow::Select(row)) => {
             return Err(ComponentEmbedError::UnsupportedComponent {
                 path: format!("{path}.components[0]"),
@@ -1600,6 +1651,13 @@ fn convert_child(
                     })
                     .collect(),
                 accessory: match section.accessory {
+                    SectionAccessory::OverflowMenu(_) => {
+                        return Err(ComponentEmbedError::UnsupportedComponent {
+                            path: accessory_path,
+                            component_type: u64::from(ComponentType::OVERFLOW_MENU.get()),
+                            allowed: "a link button or a thumbnail",
+                        })
+                    }
                     SectionAccessory::Button(button) => {
                         PreviewAccessory::Button(convert_button(button, &accessory_path)?)
                     }
@@ -1609,6 +1667,7 @@ fn convert_child(
                             url: thumbnail.media.url,
                             description: present_value(thumbnail.description),
                             spoiler: thumbnail.spoiler,
+                            size: thumbnail.size,
                         })
                     }
                 },
@@ -1936,11 +1995,18 @@ fn read_thumbnail(
 ) -> Result<PreviewThumbnail, ComponentEmbedError> {
     only_keys(
         map,
-        &["type", "id", "media", "description", "spoiler"],
+        &["type", "id", "media", "description", "spoiler", "size"],
         path,
     )?;
     Ok(PreviewThumbnail {
         id: read_component_id(map, path)?,
+        size: read_optional(
+            map,
+            "size",
+            path,
+            |value| u8::try_from(value.as_u64()?).ok().map(ThumbnailSize::new),
+            "an integer from 0 to 255",
+        )?,
         url: read_media_url(map, path)?,
         description: read_nullable(map, "description", path, as_string, EXPECTED_STRING)?,
         spoiler: read_optional(map, "spoiler", path, Value::as_bool, EXPECTED_BOOL)?,

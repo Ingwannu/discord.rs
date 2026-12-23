@@ -304,6 +304,43 @@ open_discriminant! {
         CHECKBOX_GROUP = 22,
         /// Single yes/no checkbox (modals).
         CHECKBOX = 23,
+        /// Client-side expandable groups of components.
+        COLLAPSIBLE = 24,
+        /// Grouped menu of actions in a row or section.
+        OVERFLOW_MENU = 25,
+        /// A single menu action (also the component type sent on click).
+        MENU_ACTION_ITEM = 26,
+        /// RGB input wrapped in a modal label.
+        COLOR_PICKER = 28,
+    }
+}
+
+open_discriminant! {
+    /// Menu Action Item Styles in Discord's Component Reference. The same
+    /// integers have different meanings on buttons and text inputs.
+    pub struct MenuActionItemStyle(u8) {
+        /// Sends an interaction.
+        DEFAULT = 1,
+        /// Sends an interaction for a destructive operation.
+        DANGER = 2,
+        /// Opens a URL without an interaction.
+        LINK = 3,
+    }
+}
+
+open_discriminant! {
+    /// Thumbnail Sizes in Discord's Component Reference.
+    pub struct ThumbnailSize(u8) {
+        /// Large with responsive shrinking (the default).
+        LARGE_RESPONSIVE = 0,
+        /// Fixed large square.
+        LARGE = 1,
+        /// Medium with responsive shrinking.
+        MEDIUM_RESPONSIVE = 2,
+        /// Fixed medium square.
+        MEDIUM = 3,
+        /// Small square.
+        SMALL = 4,
     }
 }
 
@@ -995,6 +1032,8 @@ open_discriminant! {
         CHANNEL_OVERWRITE_UPDATE = 14,
         /// Permission overwrite deleted.
         CHANNEL_OVERWRITE_DELETE = 15,
+        /// Channels reordered. The audit entry's options carry a count.
+        CHANNEL_POSITION_UPDATE = 16,
         /// Member removed from the server.
         MEMBER_KICK = 20,
         /// Members pruned.
@@ -1019,6 +1058,8 @@ open_discriminant! {
         ROLE_UPDATE = 31,
         /// Role deleted.
         ROLE_DELETE = 32,
+        /// Roles reordered. The audit entry's options carry a count.
+        ROLE_POSITION_UPDATE = 33,
         /// Invite created.
         INVITE_CREATE = 40,
         /// Invite updated.

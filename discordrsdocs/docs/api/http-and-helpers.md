@@ -1,5 +1,7 @@
 # HTTP and Helpers API
 
+[4.0 migration](#/docs/guide/migration-4.0) · Look up PermissionsResponse via get_guild_member_permissions, get_guild_role_permissions, get_channel_member_permissions or get_channel_role_permissions.
+
 ## `RestClient`
 
 `RestClient` is the primary Discord REST v10 surface. It keeps shared route/global rate-limit state and also keeps `DiscordHttpClient` as a compatibility alias. Since `2.1` the client is `Clone`; clones share rate-limit state, the connection pool, and the application id.

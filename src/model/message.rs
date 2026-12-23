@@ -28,6 +28,15 @@ pub struct Message {
         with = "super::shared::option_arc"
     )]
     pub author: Option<Arc<User>>,
+    /// The person who triggered a system message. On a bot join this is
+    /// the installer, while `author` remains the bot. Never infer one from
+    /// the other or assume an actor exists on every join.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "super::shared::option_arc"
+    )]
+    pub actor: Option<Arc<User>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub member: Option<Member>,
     #[serde(default)]

@@ -1,8 +1,9 @@
 pub use crate::bitfield::{BitField, Intents, MessageFlags, Permissions};
 pub use crate::builders::{
-    create_container, ActionRowBuilder, ComponentsV2Message, ContainerBuilder, CustomButtonBuilder,
-    EmbedBuilder, LinkButtonBuilder, ModalBuilder, SelectDefaultValue, SelectMenuBuilder,
-    TextInputBuilder,
+    create_container, ActionRowBuilder, CollapsibleBuilder, CollapsibleItemBuilder,
+    ColorPickerBuilder, ComponentsV2Message, ContainerBuilder, CustomButtonBuilder, EmbedBuilder,
+    LinkButtonBuilder, MenuActionItemBuilder, ModalBuilder, OverflowMenuBuilder,
+    OverflowMenuGroupBuilder, SelectDefaultValue, SelectMenuBuilder, TextInputBuilder,
 };
 #[cfg(feature = "collectors")]
 pub use crate::collector::{
@@ -31,6 +32,7 @@ pub use crate::model::{
     ButtonStyle, ChannelType, CommandOptionType, CommandType, ComponentType, SeparatorSpacing,
     TextInputStyle,
 };
+pub use crate::model::{MenuActionItemStyle, PermissionsResponse, ThumbnailSize};
 // Deprecated in 3.0 in favour of `InteractionResponder`; kept so existing
 // prelude users keep compiling (with a deprecation warning at the call site).
 #[expect(deprecated, reason = "deliberate re-export of deprecated items")]

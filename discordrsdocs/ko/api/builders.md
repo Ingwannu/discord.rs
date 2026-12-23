@@ -1,5 +1,7 @@
 # 빌더 API
 
+[4.0 이전 안내](#/ko/guide/migration-4.0) · 접이식 내용에는 CollapsibleBuilder, 작업 묶음에는 OverflowMenuBuilder, 썸네일에는 ThumbnailSize, RGB 선택에는 ColorPickerBuilder를 쓴다.
+
 `builders` 모듈은 메시지 본문, Components V2 레이아웃, 임베드, 모달을 플루언트 스타일로 구성합니다. 3.0(5단계)부터 메시지 빌더는 모두 `discordrs::request`의 타입 요청 모델을 들고 있고 `build()`가 그 모델을 돌려줍니다. 중간에 `serde_json::Value`를 만들지 않고, 모델은 REST 클라이언트가 보내는 바이트로 바로 직렬화됩니다.
 
 ## 하위 모듈

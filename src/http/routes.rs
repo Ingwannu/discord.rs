@@ -300,6 +300,8 @@ route_manifest! {
     DeleteAutoModerationRule: DELETE "/guilds/{guild.id}/auto-moderation/rules/{auto_moderation_rule.id}" bot, query [], body () => (), api [delete_auto_moderation_rule];
 
     // --- Channels ---------------------------------------------------------
+    GetChannelMemberPermissions: GET "/channels/{channel.id}/permissions/member/{user.id}" bot, query [implicit], body () => PermissionsResponse, api [get_channel_member_permissions];
+    GetChannelRolePermissions: GET "/channels/{channel.id}/permissions/role/{role.id}" bot, query [implicit], body () => PermissionsResponse, api [get_channel_role_permissions];
     GetChannel: GET "/channels/{channel.id}" bot, query [], body () => Channel, api [get_channel];
     ModifyChannel: PATCH "/channels/{channel.id}" bot, query [], body crate::request::ModifyChannel => Channel, api [update_channel], was [update_channel_typed => update_channel];
     DeleteChannel: DELETE "/channels/{channel.id}" bot, query [], body () => Channel, api [delete_channel];
@@ -417,6 +419,8 @@ route_manifest! {
     DeleteGuildTemplate: DELETE "/guilds/{guild.id}/templates/{template.code}" bot, query [], body () => GuildTemplate, api [delete_guild_template];
 
     // --- Members, bans, roles ---------------------------------------------
+    GetGuildMemberPermissions: GET "/guilds/{guild.id}/permissions/member/{user.id}" bot, query [], body () => PermissionsResponse, api [get_guild_member_permissions];
+    GetGuildRolePermissions: GET "/guilds/{guild.id}/permissions/role/{role.id}" bot, query [], body () => PermissionsResponse, api [get_guild_role_permissions];
     GetGuildMember: GET "/guilds/{guild.id}/members/{user.id}" bot, query [], body () => Member, api [get_member];
     ListGuildMembers: GET "/guilds/{guild.id}/members" bot, query [limit, after], body () => Vec<Member>, api [get_guild_members, get_guild_members_with_query];
     SearchGuildMembers: GET "/guilds/{guild.id}/members/search" bot, query [query, limit], body () => Vec<Member>, api [search_guild_members, search_guild_members_with_query];

@@ -1,5 +1,7 @@
 # Builders API
 
+[4.0 migration](#/docs/guide/migration-4.0) · Use CollapsibleBuilder for expandable details, OverflowMenuBuilder for grouped actions, ThumbnailSize for sizing and ColorPickerBuilder for RGB input.
+
 The builders module gives a fluent API for message bodies, Components V2 layouts, embeds, and modals. Since 3.0 (phase 5) every message builder holds a typed request model from `discordrs::request` and `build()` returns it; nothing is assembled as `serde_json::Value`. The models serialize straight to the bytes the REST client sends.
 
 ## Key Submodules

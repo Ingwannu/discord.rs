@@ -1,6 +1,10 @@
 # Changelog
 
-## 3.3.0 - Unreleased
+## 4.0.0 - Unreleased
+
+- Collapsible items, overflow menus and action items, thumbnail sizes and modal color pickers. Builders, inbound iteration, response validation and interaction parsing use typed data.
+- Guild and channel permission lookups for members and roles. The route checker covers 238 documented method/path pairs and 79 gateway dispatches at discord-api-docs 5d4d536.
+- Message actor, audio embeds, media scan flags, AVIF CDN formatting and channel/role reorder audit events.
 
 - Crash failover: `GatewayHandoff::checkpoint()` returns, at any time, the sessions a client could be resumed from if its process stopped right now, and the new `failover` feature (`discordrs::failover`: `Failover`, `Leader`, `SessionJournal`) keeps them in a journal file and decides with an operating-system lock file which of several waiting processes runs the bot. A process that is killed is replaced within about a second by one that RESUMEs its sessions (no IDENTIFY, no READY, an empty cache; events since the last checkpoint arrive again). One host only; see [Gateway API](../api/gateway.md#crash-failover-33).
 

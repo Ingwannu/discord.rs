@@ -942,6 +942,14 @@ pub struct MessageUpdate {
         deserialize_with = "present_nullable"
     )]
     pub author: NullablePatch<PartialUser>,
+    /// System message actor. Most updates omit it, so keep the optional
+    /// field small and merge it independently from the message author.
+    #[serde(
+        default,
+        skip_serializing_if = "Patch::is_missing",
+        deserialize_with = "present_nullable"
+    )]
+    pub actor: NullablePatch<Box<PartialUser>>,
     #[serde(
         default,
         skip_serializing_if = "Patch::is_missing",
@@ -1201,6 +1209,7 @@ impl MessageUpdate {
             channel_id,
             guild_id: Patch::Missing,
             author: Patch::Missing,
+            actor: Patch::Missing,
             member: Patch::Missing,
             content: Patch::Missing,
             timestamp: Patch::Missing,
@@ -1272,6 +1281,7 @@ impl MessageUpdate {
             channel_id: _,
             guild_id,
             author,
+            actor,
             member,
             content,
             timestamp,
@@ -1311,6 +1321,7 @@ impl MessageUpdate {
             channel_id: _,
             guild_id: target_guild_id,
             author: target_author,
+            actor: target_actor,
             member: target_member,
             content: target_content,
             timestamp: target_timestamp,
@@ -1353,6 +1364,11 @@ impl MessageUpdate {
                 *target_author = Some(shared);
             }
             (Patch::Value(Nullable::Value(partial)), _) => partial.merge_into(target_author),
+        }
+        match actor {
+            Patch::Missing => {}
+            Patch::Value(Nullable::Null) => *target_actor = None,
+            Patch::Value(Nullable::Value(partial)) => partial.merge_into(target_actor),
         }
         apply_nullable(target_member, member);
         apply_patch(target_content, content);

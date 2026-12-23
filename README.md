@@ -8,6 +8,12 @@ discord.rs is a standalone Discord bot framework for Rust with typed models, typ
 
 Brand name: discord.rs. The crates.io package name and Rust import path remain `discordrs`.
 
+## 4.0.0 on Git
+
+The Git build includes Discord's [December 17 components](https://docs.discord.com/developers/components/reference), computed permission lookups, media updates and optional gateway failover. The crate has not been published as 4.0.0 on crates.io. Commit your Cargo.lock to pin a revision. See [the upgrade guide](discordrsdocs/docs/guide/migration-4.0.md) and [한국어](discordrsdocs/ko/guide/migration-4.0.md).
+
+Run `cargo run --locked --example component_notice` to print a validated card with an expandable section, mixed action row and thumbnail, plus a color picker modal. This example runs offline.
+
 ## Features
 
 - Typed `Client` runtime: each gateway event is decoded once into an `Event` envelope (`EventKind`, `EventMetadata`, optional raw payload) and shared as `Arc<Event>` by the cache, collectors, and your `EventHandler`, whose typed hooks (`message_create(ctx, Arc<Message>)`, ...) or `handle_event` override (matching on `event.kind()`) receive it without copying; `BotClient` remains as a compatibility alias
@@ -53,41 +59,41 @@ Brand name: discord.rs. The crates.io package name and Rust import path remain `
 
 ```toml
 [dependencies]
-discordrs = "3.1.0"
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0" }
 ```
 
 ```toml
 [dependencies]
 # Gateway bot client
-discordrs = { version = "3.1.0", features = ["gateway"] }
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0", features = ["gateway"] }
 
 # HTTP Interactions Endpoint
-discordrs = { version = "3.1.0", features = ["interactions"] }
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0", features = ["interactions"] }
 
 # Gateway runtime with default cache storage
-discordrs = { version = "3.1.0", features = ["gateway"] }
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0", features = ["gateway"] }
 
 # Minimal core without cache storage
-discordrs = { version = "3.1.0", default-features = false }
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0", default-features = false }
 
 # Gateway runtime with collectors
-discordrs = { version = "3.1.0", features = ["gateway", "collectors"] }
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0", features = ["gateway", "collectors"] }
 
 # Sharding foundations
-discordrs = { version = "3.1.0", features = ["gateway", "sharding"] }
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0", features = ["gateway", "sharding"] }
 
 # Voice foundations, including DAVE end-to-end encryption (`dave` is now an
 # alias of `voice`)
-discordrs = { version = "3.1.0", features = ["voice"] }
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0", features = ["voice"] }
 
 # PCM -> Opus voice encode/playback helpers
-discordrs = { version = "3.1.0", features = ["voice", "voice-encode"] }
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0", features = ["voice", "voice-encode"] }
 
 # Gateway runtime with zstd-stream transport compression
-discordrs = { version = "3.1.0", features = ["gateway", "zstd-stream"] }
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0", features = ["gateway", "zstd-stream"] }
 
 # Both runtime modes
-discordrs = { version = "3.1.0", features = ["gateway", "interactions"] }
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0", features = ["gateway", "interactions"] }
 ```
 
 ## Quick Taste

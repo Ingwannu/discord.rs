@@ -74,6 +74,12 @@ impl ThumbnailBuilder {
         }
     }
 
+    /// Chooses the thumbnail size. Discord defaults to large responsive.
+    pub fn size(mut self, size: crate::model::ThumbnailSize) -> Self {
+        self.inner.size = Some(size);
+        self
+    }
+
     /// Sets the alt text (up to 1024 characters).
     pub fn description(mut self, description: impl Into<String>) -> Self {
         self.inner.description = Some(description.into());
@@ -97,7 +103,7 @@ impl ThumbnailBuilder {
         self.inner
     }
 
-    /// Checks the description length (up to 1024 characters).
+    /// Checks the thumbnail size and description length (up to 1024 characters).
     pub fn validate(&self) -> Result<(), DiscordError> {
         self.inner.validate()
     }
@@ -157,7 +163,8 @@ impl FileBuilder {
 ///
 /// Discord requires the accessory, so the builder tracks it in its type:
 /// [`SectionBuilder::new`] starts as `SectionBuilder<()>`, and
-/// [`set_thumbnail_accessory`](Self::set_thumbnail_accessory) or
+/// [`set_thumbnail_accessory`](Self::set_thumbnail_accessory),
+/// [`set_overflow_menu_accessory`](Self::set_overflow_menu_accessory), or
 /// [`set_button_accessory`](Self::set_button_accessory) turn it into
 /// `SectionBuilder<SectionAccessory>`, the only state with `build()`. A
 /// section without an accessory therefore does not compile where a section
@@ -189,6 +196,14 @@ impl<A> SectionBuilder<A> {
         thumbnail: ThumbnailBuilder,
     ) -> SectionBuilder<SectionAccessory> {
         self.with_accessory(SectionAccessory::Thumbnail(thumbnail.build()))
+    }
+
+    /// Sets an overflow menu as the accessory, replacing any earlier one.
+    pub fn set_overflow_menu_accessory(
+        self,
+        menu: impl Into<crate::request::OverflowMenu>,
+    ) -> SectionBuilder<SectionAccessory> {
+        self.with_accessory(SectionAccessory::OverflowMenu(menu.into()))
     }
 
     /// Sets a button as the accessory, replacing any earlier one.

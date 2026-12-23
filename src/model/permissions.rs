@@ -1,4 +1,13 @@
-//! The 2.x permission set name, kept as a deprecated alias.
+//! The server-computed permissions envelope shared by guild and channel lookups.
+use serde::{Deserialize, Serialize};
+
+/// Discord's computed bitfield. The API returns a decimal string, including
+/// when the result is zero. This is distinct from a local permission estimate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PermissionsResponse {
+    /// Effective permissions for the requested member or role.
+    pub permissions: crate::bitfield::Permissions,
+}
 
 /// The 2.x name of [`Permissions`](crate::bitfield::Permissions).
 ///

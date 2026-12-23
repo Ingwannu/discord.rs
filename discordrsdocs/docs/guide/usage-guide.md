@@ -9,25 +9,25 @@ Brand name: discord.rs. The crates.io package name and Rust import path remain `
 ```toml
 [dependencies]
 # Core default with cache storage
-discordrs = "3.1.0"
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0" }
 
 # Typed gateway runtime
-discordrs = { version = "3.1.0", features = ["gateway"] }
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0", features = ["gateway"] }
 
 # Minimal core without cache storage
-discordrs = { version = "3.1.0", default-features = false }
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0", default-features = false }
 
 # Typed gateway runtime with collectors
-discordrs = { version = "3.1.0", features = ["gateway", "collectors"] }
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0", features = ["gateway", "collectors"] }
 
 # HTTP interactions endpoint
-discordrs = { version = "3.1.0", features = ["interactions"] }
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0", features = ["interactions"] }
 
 # Voice receive and Opus decode, including DAVE end-to-end encryption
-discordrs = { version = "3.1.0", features = ["voice"] }
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0", features = ["voice"] }
 
 # PCM source/mixer plus Opus encoder playback
-discordrs = { version = "3.1.0", features = ["voice", "voice-encode"] }
+discordrs = { git = "https://github.com/Ingwannu/discord.rs", branch = "main", version = "4.0.0", features = ["voice", "voice-encode"] }
 ```
 
 ## 2. Start a typed Gateway client

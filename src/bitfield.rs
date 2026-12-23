@@ -625,6 +625,51 @@ pub mod permissions {
     pub const BYPASS_SLOWMODE: BitField<PermissionFlags> = BitField::from_bits(1 << 52);
 }
 
+// Discord uses bit 5 for different meanings in each of these objects. Generate
+// the names and values together, keeping the marker types deliberately distinct.
+macro_rules! media_flags {
+    ($module:ident, $marker:ident, $set:ident, $source:literal, {$($name:ident = $bit:literal),+ $(,)?}) => {
+        #[doc = concat!("Marker for ", $source, ".")]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub struct $marker;
+
+        impl BitFieldFlags for $marker {
+            const BITS: &'static [(u64, &'static str)] = &[$((1 << $bit, stringify!($name))),+];
+        }
+
+        #[doc = concat!("Typed bitfield for ", $source, ". Unknown bits are preserved.")]
+        pub type $set = BitField<$marker>;
+
+        #[doc = concat!("Constants from ", $source, ".")]
+        pub mod $module {
+            use super::$set;
+            $(
+                #[doc = concat!("Discord's `", stringify!($name), "` flag.")]
+                pub const $name: $set = $set::from_bits(1 << $bit);
+            )+
+        }
+    };
+}
+
+media_flags!(attachment_flags, AttachmentFlagBits, AttachmentFlags, "Message / Attachment Flags", {
+    IS_CLIP = 0, IS_THUMBNAIL = 1, IS_REMIX = 2, IS_SPOILER = 3,
+    CONTAINS_EXPLICIT_CONTENT = 4, IS_ANIMATED = 5,
+    CONTAINS_GORE_CONTENT = 6, CONTAINS_SELF_HARM_CONTENT = 7,
+});
+media_flags!(embed_flags, EmbedFlagBits, EmbedFlags, "Message / Embed Flags", {
+    CONTAINS_EXPLICIT_CONTENT = 4, IS_CONTENT_INVENTORY_ENTRY = 5,
+    CONTAINS_GORE_CONTENT = 6, CONTAINS_SELF_HARM_CONTENT = 7,
+});
+media_flags!(embed_media_flags, EmbedMediaFlagBits, EmbedMediaFlags, "Message / Embed Media Flags", {
+    IS_ANIMATED = 5,
+});
+media_flags!(unfurled_media_flags, UnfurledMediaFlagBits, UnfurledMediaFlags, "Component Reference / Unfurled Media Item Flags", {
+    IS_ANIMATED = 0,
+});
+media_flags!(content_scan_flags, ContentScanFlagBits, ContentScanFlags, "Component Reference / Content Scan Metadata Flags", {
+    IS_EXPLICIT_CONTENT = 0, IS_GORE_CONTENT = 1, IS_SELF_HARM_CONTENT = 2,
+});
+
 /// Message flags, from "Message Flags" in `resources/message.mdx`
 /// (discord-api-docs 3714862). 2.x had `SUPPRESS_NOTIFICATIONS` at bit 10
 /// and `IS_VOICE_MESSAGE` at bit 12; Discord's values are bits 12 and 13.
@@ -740,9 +785,9 @@ pub type GatewayCapabilities = BitField<GatewayCapabilityBits>;
 pub mod gateway_capabilities {
     use super::{BitField, GatewayCapabilityBits};
 
-    /// Opts into obfuscated channel metadata for channels the bot cannot
-    /// view. Discord documents this as a temporary, testing-only opt-in that
-    /// will change before obfuscation applies to all bots on 2026-11-16.
+    /// Historical opt-in. Since 2026-11-16, bots receive obfuscated channel
+    /// metadata independently of this capability. Check the received
+    /// [channel flag](super::channel_flags::CHANNEL_OBFUSCATED) instead.
     pub const CHANNEL_OBFUSCATION: BitField<GatewayCapabilityBits> = BitField::from_bits(1 << 15);
 }
 

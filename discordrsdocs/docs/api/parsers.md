@@ -1,5 +1,7 @@
 # Parsers API
 
+[4.0 migration](#/docs/guide/migration-4.0) · Use get_color_value for optional RGB inputs. Menu actions arrive as ComponentType::MENU_ACTION_ITEM.
+
 Parsers now serve two roles: migration-friendly raw helpers and typed interaction decoding.
 
 ## Typed Interaction Parser
