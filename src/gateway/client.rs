@@ -27,7 +27,7 @@ use crate::sharding::{ShardRuntimeState, ShardSupervisorEvent};
 use crate::ws::{GatewayConnectionConfig, IdentifyOutcome, IdentifyPermit};
 
 use super::compression::{decode_gateway_message, GatewayCompressionDecoder};
-use super::handoff::{GatewaySession, HandedOffShard, SessionIdHint};
+use super::handoff::{GatewaySession, HandedOffShard, LiveSession, SessionBeacon, SessionIdHint};
 use super::outbound::{run_gateway_outbound_worker, send_gateway_outbound, GatewayOutboundMessage};
 
 // Gateway opcodes (Discord docs: Opcodes and Status Codes › Gateway Opcodes).
@@ -116,6 +116,14 @@ pub(crate) struct GatewayClient {
     /// dropped, so a handed-off session that cannot be resumed is reported
     /// (the shard then identifies and READY follows).
     handoff_resume: bool,
+    /// Where the session this client holds is published for
+    /// `GatewayHandoff::checkpoint`; `None` for a client without a handoff
+    /// handle.
+    session_beacon: Option<Arc<SessionBeacon>>,
+    /// READY dispatches read so far. Published with the session, because it
+    /// is what tells a checkpoint which session the delivery ledger's
+    /// sequence numbers belong to (the ledger counts the same READYs).
+    readies: u64,
 }
 
 /// How [`GatewayClient::run`] ended without an error.
@@ -357,7 +365,18 @@ impl GatewayClient {
             last_identify: None,
             server_directed_reconnect: false,
             handoff_resume: false,
+            session_beacon: None,
+            readies: 0,
         }
+    }
+
+    /// Publishes the session this client holds to `beacon`: at once (a
+    /// session given to [`Self::resume_from`] can be resumed by another
+    /// process before this one has connected), and whenever it changes.
+    pub fn session_beacon(mut self, beacon: Arc<SessionBeacon>) -> Self {
+        self.session_beacon = Some(beacon);
+        self.publish_session();
+        self
     }
 
     /// Continues a session an earlier process handed off: the first
@@ -379,6 +398,9 @@ impl GatewayClient {
             SessionIdHint(session.session_id()),
             session.sequence()
         );
+        // Whichever of this and `session_beacon` is called last publishes
+        // the session.
+        self.publish_session();
         self
     }
 
@@ -622,6 +644,7 @@ impl GatewayClient {
                      gateway"
                 );
             }
+            self.publish_session();
         }
     }
 
@@ -636,6 +659,28 @@ impl GatewayClient {
         self.session_id = None;
         self.resume_gateway_url = None;
         self.sequence.store(0, Ordering::Relaxed);
+        self.publish_session();
+    }
+
+    /// The resume URL as another client would be given it: without the
+    /// query this client added (API version, encoding, compression).
+    fn resume_base_url(&self) -> Option<String> {
+        self.resume_gateway_url
+            .as_deref()
+            .map(|url| url.split('?').next().unwrap_or(url).to_owned())
+    }
+
+    /// Tells the checkpoint which session this client holds now. Called at
+    /// every place that changes the session id or the resume URL.
+    fn publish_session(&self) {
+        let Some(beacon) = self.session_beacon.as_ref() else {
+            return;
+        };
+        beacon.publish(self.session_id.as_ref().map(|session_id| LiveSession {
+            session_id: session_id.clone(),
+            resume_gateway_url: self.resume_base_url(),
+            readies: self.readies,
+        }));
     }
 
     /// Notes a RESUMED dispatch: the session continues on this connection.
@@ -667,10 +712,7 @@ impl GatewayClient {
         match (stop, self.session_id.as_ref()) {
             (StopRequest::Handoff, Some(session_id)) => GatewayExit::HandedOff(HandedOffSession {
                 session_id: session_id.clone(),
-                resume_gateway_url: self
-                    .resume_gateway_url
-                    .as_deref()
-                    .map(|url| url.split('?').next().unwrap_or(url).to_owned()),
+                resume_gateway_url: self.resume_base_url(),
             }),
             _ => GatewayExit::Stopped,
         }
@@ -694,6 +736,10 @@ impl GatewayClient {
             }
             Err(error) => warn!("READY did not carry a readable session: {error}"),
         }
+        // Counted for every READY, readable or not: the delivery ledger
+        // counts every READY dispatch too, and the two must agree.
+        self.readies = self.readies.saturating_add(1);
+        self.publish_session();
         #[cfg(feature = "sharding")]
         if let Some(session_id) = self.session_id.clone() {
             self.publish_supervisor(ShardSupervisorEvent::SessionEstablished {
@@ -1639,6 +1685,82 @@ mod tests {
         // A second failure with no resume URL changes nothing.
         client.forget_resume_url_after_failed_dial();
         assert_eq!(client.session_id.as_deref(), Some("session"));
+    }
+
+    /// A checkpoint reads the session from the beacon, so every place that
+    /// changes the session must publish it, with the number of READYs read.
+    #[test]
+    fn the_session_is_published_for_checkpoints_whenever_it_changes() {
+        use crate::gateway::handoff::SessionBeacon;
+
+        fn published(beacon: &SessionBeacon) -> Option<(String, Option<String>, u64)> {
+            beacon
+                .current()
+                .map(|live| (live.session_id, live.resume_gateway_url, live.readies))
+        }
+        fn ready(data: serde_json::Value) -> Box<serde_json::value::RawValue> {
+            serde_json::value::to_raw_value(&data).unwrap()
+        }
+
+        let beacon = Arc::new(SessionBeacon::default());
+        let client =
+            GatewayClient::new("secret-token".into(), 513).session_beacon(Arc::clone(&beacon));
+        assert_eq!(published(&beacon), None, "no session before READY");
+
+        // A session from an earlier process: resumable by a third process
+        // before this one has connected.
+        let mut client = client.resume_from(&crate::gateway::handoff::GatewaySession::for_test(
+            "inherited",
+            40,
+            Some("wss://resume.example"),
+            (0, 1),
+            513,
+        ));
+        assert_eq!(
+            published(&beacon),
+            Some((
+                "inherited".to_string(),
+                Some("wss://resume.example/".to_string()),
+                0
+            )),
+            "without the query this client added, and no READY read yet"
+        );
+
+        client.forget_resume_url_after_failed_dial();
+        assert_eq!(
+            published(&beacon),
+            Some(("inherited".to_string(), None, 0)),
+            "the next process must not dial the dead URL either"
+        );
+
+        client.drop_session();
+        assert_eq!(published(&beacon), None, "Discord ended the session");
+
+        client.record_ready_session(&ready(serde_json::json!({
+            "session_id": "fresh",
+            "resume_gateway_url": "wss://gateway-b.example"
+        })));
+        assert_eq!(
+            published(&beacon),
+            Some((
+                "fresh".to_string(),
+                Some("wss://gateway-b.example/".to_string()),
+                1
+            ))
+        );
+
+        // A READY without a readable session id is still a READY: the
+        // delivery ledger counts it, so this count must move with it.
+        client.drop_session();
+        client.record_ready_session(&ready(serde_json::json!({ "session_id": 42 })));
+        assert_eq!(published(&beacon), None);
+        client.record_ready_session(&ready(serde_json::json!({ "session_id": "third" })));
+        assert_eq!(published(&beacon), Some(("third".to_string(), None, 3)));
+
+        // A client without a beacon publishes nowhere.
+        let mut plain = GatewayClient::new("secret-token".into(), 513);
+        plain.record_ready_session(&ready(serde_json::json!({ "session_id": "plain" })));
+        assert_eq!(plain.readies, 1);
     }
 
     #[test]

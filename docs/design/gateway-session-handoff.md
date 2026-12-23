@@ -3,6 +3,8 @@
 작성: 2026-10-23. 기준: main `0a306d9`(3.1.1 배포본). 브랜치 `feat/session-handoff`, 버전 3.2.0(미배포).
 갱신: 2026-10-23, GPT-6.1-sol 리뷰(`f76ee19`) 지적 3건 수정(9절), 라이브 테스트 주의(7절).
 갱신: 2026-10-24, 2차 리뷰(`3dc6888`) 지적 1건(9.4절)과 설정 제한 시간의 동작 변화·설정(9.2절).
+갱신: 2026-11-11, 예고 없이 끝난 프로세스의 세션 이어받기(`GatewayHandoff::checkpoint`, `failover` 기능)는
+`gateway-failover.md`에 있다. 이 문서의 스냅샷·sequence 의미를 그대로 쓴다.
 구현 위치: `src/gateway/handoff.rs`(공개 타입·세션 매칭·전달 장부), `src/gateway/client.rs`(4000 종료,
 스냅샷에서 RESUME, fallback), `src/gateway/bot/pipeline.rs`(정지·전달 추적), `src/gateway/bot.rs`
 (빌더·샤드 런타임 연결).

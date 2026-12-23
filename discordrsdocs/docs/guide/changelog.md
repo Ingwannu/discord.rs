@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.3.0 - Unreleased
+
+- Crash failover: `GatewayHandoff::checkpoint()` returns, at any time, the sessions a client could be resumed from if its process stopped right now, and the new `failover` feature (`discordrs::failover`: `Failover`, `Leader`, `SessionJournal`) keeps them in a journal file and decides with an operating-system lock file which of several waiting processes runs the bot. A process that is killed is replaced within about a second by one that RESUMEs its sessions (no IDENTIFY, no READY, an empty cache; events since the last checkpoint arrive again). One host only; see [Gateway API](../api/gateway.md#crash-failover-33).
+
 ## 3.2.1 - 2026-11-11
 
 - A presence update no longer ends the gateway session: `UpdatePresence` now always sends `since` (as `null` when the client is not idle). Without the key Discord closed the connection with 4002 and refused the resume, so `update_presence(status)`, and `update_presence_typed` with `since: None`, cost the session; a bot that set its presence in `ready` looped through logins. Nothing to change in bots; a `since: Some(0)` workaround can go back to `None`.

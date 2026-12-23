@@ -54,6 +54,18 @@ For `src/gateway/client.rs` and `src/voice_runtime.rs`, use:
 This is enough to cover identify, resume, reconnect, heartbeat, READY propagation, and voice
 runtime handshake logic without using Discord.
 
+A process that stops without notice is a client task that is aborted: its connection ends with no
+close frame, which is what Discord sees when a process is killed. The checkpoint tests in
+`src/gateway/bot/tests.rs` run three such clients in a row against one scripted gateway.
+
+### Child Process Harness
+
+`src/failover/tests.rs` and `src/sharding/process.rs` start the test binary itself as a child
+process (`std::env::current_exe()` with one test name and `--exact`); that test is the child's
+body and returns at once in a normal run, when its environment variable is not set. The failover
+test kills the child (`SIGKILL` on Unix) to check that the operating system releases the leader
+lock and that the journal the child wrote can be read.
+
 ### Validation-First Helper Tests
 
 `src/helpers.rs` and the `src/http/` endpoint modules often validate tokens, application ids, and message ids

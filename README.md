@@ -33,7 +33,8 @@ Brand name: discord.rs. The crates.io package name and Rust import path remain `
 - Collectors for messages, interactions, components, and modals behind the `collectors` feature
 - Current with Discord's API as of 2026-10-09 (234 / 234 documented REST routes): channel obfuscation flags and IDENTIFY capabilities ahead of the 2026-11-16 deadline, the large-bot-sharding `shard` param, invite target-user routes, `file_types` filters, Component Embed link previews (reading them on messages, and generating the website-side document with `discordrs::request::ComponentEmbed`), Game Stats Widget (Application Identity Profile) routes, and the newer Social SDK lobby routes
 - Gateway WebSocket client with connect, heartbeat, identify, resume, reconnect, terminal close-code handling (4004/4010–4014 stop the shard with an error instead of reconnecting; 4007/4009 start a fresh session), and fixed compressed binary frame decoding for explicit `zlib-stream` connections; IDENTIFY is paced to Discord's 1-per-5s-per-shard limit and short-lived sessions reconnect with escalating backoff
-- Gateway session handoff between processes (3.2, unreleased): `GatewayHandoff` closes every shard with code 4000 so Discord keeps the session, records a serde `GatewaySession` per shard, and `ClientBuilder::resume_sessions` lets the next process RESUME them (no IDENTIFY, Discord replays the events the old process did not handle; the resumed process gets RESUMED instead of READY)
+- Gateway session handoff between processes (3.2): `GatewayHandoff` closes every shard with code 4000 so Discord keeps the session, records a serde `GatewaySession` per shard, and `ClientBuilder::resume_sessions` lets the next process RESUME them (no IDENTIFY, Discord replays the events the old process did not handle; the resumed process gets RESUMED instead of READY)
+- Crash failover (3.3, unreleased; `failover` feature): `GatewayHandoff::checkpoint()` returns the sessions a running client could be resumed from, `discordrs::failover` journals them to a file and uses an operating-system lock file to decide which of several waiting processes runs the bot, so a process that is killed is replaced within about a second by one that RESUMEs its sessions (one host; events since the last checkpoint arrive again)
 - Shard supervisor and shard messenger control paths for queued shard boot, reconnect, shutdown, presence, and voice state updates; `spawn_shards(...)` uses the account's real `max_concurrency` from `/gateway/bot` for identify wave sizing
 - Voice manager plus voice runtime support for websocket hello/identify, UDP discovery, select-protocol, speaking updates, raw UDP receive, AES-GCM/XChaCha RTP-size Opus packet decrypt, pure-Rust Opus PCM decode, and Opus-frame RTP send helpers
 - DAVE end-to-end encryption, which Discord requires in every voice channel except Stage channels, run by the voice runtime itself: it joins the call's MLS group (`davey`/OpenMLS), encrypts what `AudioPlayer` and the plain send methods transmit, and decrypts each speaker on receive (part of `voice`; the `dave` feature is a compatibility alias)
@@ -46,7 +47,7 @@ Brand name: discord.rs. The crates.io package name and Rust import path remain `
 - V2 modal submission parser with preserved `FileUpload`, `RadioGroup`, `CheckboxGroup`, and other V2 component types
 - Typed interaction decoding with chat-input, context-menu, autocomplete, component, and modal submit variants
 - Interaction routing helpers: `parse_interaction`, `parse_raw_interaction`, `parse_interaction_context`, and `try_interactions_endpoint`
-- Feature-gated runtime layers: `gateway`, `interactions`, `collectors`, `sharding`, and `voice`; the in-memory `cache` storage is enabled by default and can still be disabled with `default-features = false`
+- Feature-gated runtime layers: `gateway`, `interactions`, `collectors`, `sharding`, `failover`, and `voice`; the in-memory `cache` storage is enabled by default and can still be disabled with `default-features = false`
 
 ## Install
 
@@ -322,6 +323,7 @@ fn app(public_key: &str) -> Router {
 | `cache` | Enables the in-memory cache storage and `CacheBackend` extension trait used by gateway cache managers; included in default features | tokio |
 | `collectors` | Async collectors for messages, interactions, components, and modals, with stop handles, idle timeouts, and end reasons | tokio |
 | `sharding` | Sharding manager, reusable gateway config abstractions, and the multi-process `ProcessShardManager` | tokio |
+| `failover` | Crash failover: a lock file decides which process runs the bot, and a session journal lets the next one RESUME (`discordrs::failover`) | gateway, fs4 |
 | `voice` | Voice gateway/UDP runtime, the `AudioPlayer` playback pipeline, Opus-frame send, transport encryption, Opus PCM decode, and DAVE end-to-end encryption run by the runtime itself (required outside Stage channels) | tokio, aes-gcm, chacha20poly1305, opus-decoder, davey |
 | `voice-encode` | PCM source/mixer and `opus-rs` encoder helpers for 48 kHz stereo 20 ms voice playback through the existing Opus frame path | voice, opus-rs |
 | `dave` | Compatibility alias for `voice`, which now includes DAVE | voice |

@@ -10,6 +10,7 @@
 - `EventHandler`: 이벤트 콜백 트레잇(일반 `async fn`으로 구현)
 - `EventDispatchMode`: 직렬(기본) 또는 동시 핸들러 스케줄링
 - `GatewayHandoff` / `GatewaySession` (3.2): 게이트웨이 세션을 다음 프로세스에 넘겨 재개하게 합니다([프로세스 간 세션 handoff](#프로세스-간-세션-handoff-32) 참고)
+- `GatewayHandoff::checkpoint`와 `discordrs::failover` (3.3, `failover` 기능): 예고 없이 끝난 프로세스의 세션을 대기 프로세스가 이어받게 합니다([크래시 failover](#크래시-failover-33) 참고)
 
 ## 기본 실행
 
@@ -265,6 +266,66 @@ write_snapshot_0600(&serde_json::to_vec(&handoff.take_sessions())?)?;
 - 인터랙션은 큐의 일반 이벤트를 앞지를 수 있습니다. 처리한 인터랙션 뒤에 일반 이벤트가 큐에 남은 채 넘기면 다음 프로세스가 그 인터랙션을 다시 받습니다(최소 한 번, 두 번째 응답은 40060으로 실패).
 
 설계, sequence 추적, Decision Log: `docs/design/gateway-session-handoff.md`.
+
+### 크래시 failover (3.3)
+
+handoff는 요청을 받고 멈추는 프로세스가 있어야 합니다. 크래시하거나 강제 종료된(`SIGKILL`, 메모리 부족) 프로세스에는 요청할 수 없지만, 연결이 close 프레임 없이 끊기므로 Discord는 그 세션을 한동안 유지합니다. 두 가지 추가로 다른 프로세스가 그 세션을 이어받을 수 있습니다.
+
+**`GatewayHandoff::checkpoint()`**(`gateway` 기능)는 클라이언트가 도는 동안 언제든, 지금 프로세스가 멈추면 다음 프로세스가 재개할 수 있는 세션들을 돌려줍니다. `request()`가 필요 없고 아무것도 닫지 않습니다. 결과를 프로세스 밖에 주기적으로 저장해 두고, 죽은 프로세스를 대신하는 프로세스의 `resume_sessions`에 넘깁니다. 샤드는 자기 세션의 READY가 이벤트 핸들러에 닿은 뒤부터 목록에 들어가고, IDENTIFY 중인 샤드는 빠집니다.
+
+**`discordrs::failover`**(`failover` 기능, 유닉스·윈도우)는 그 저장을 맡고, 어느 프로세스가 봇을 돌릴지 정합니다.
+
+```rust
+use discordrs::failover::Failover;
+use discordrs::{gateway_intents, Client, GatewayHandoff};
+
+// 봇을 돌릴 프로세스 하나에서만 반환됩니다. 나머지는 여기서 기다립니다.
+let leader = Failover::new("/var/lib/my-bot/failover").lead().await?;
+
+// 클라이언트(봇 계정)마다 저널 하나. 이름이 파일 이름이 됩니다.
+let mut journal = leader.journal("main").await?;
+let handoff = GatewayHandoff::new();
+let run = Client::builder(&token, gateway_intents::GUILDS)
+    .event_handler(handler)
+    .resume_sessions(journal.take_sessions()) // 이전 리더가 남긴 것
+    .handoff(handoff.clone())
+    .start();
+journal.follow(&handoff); // 체크포인트를 약 1초마다 씁니다
+run.await?;
+journal.clear().await?; // 정상 종료는 세션을 닫았습니다
+```
+
+같은 디렉터리로 프로그램을 둘 이상 띄웁니다. `lead()`는 그중 하나에서 반환됩니다. 리더는 `leader.lock`에 OS 파일 잠금을 쥐고, 프로세스가 어떻게 끝나든 OS가 그 잠금을 풉니다. 그러면 기다리던 프로세스가 `Failover::poll_interval`(기본 100 ms) 안에 리더가 되어 저널을 읽고 RESUME합니다.
+
+| | |
+|---|---|
+| `Failover::new(dir)`, `.poll_interval(d)`, `.journal_interval(d)` | 디렉터리(0700으로 생성), 대기 프로세스가 잠금을 확인하는 주기(기본 100 ms), 저널을 쓰는 주기(기본 1초). 둘 다 최소 10 ms |
+| `Failover::lead()` / `try_lead()` | 리더가 될 때까지 기다림 / 리더가 없으면 리더가 됨 |
+| `Leader::journal(name)` | 클라이언트 하나의 저널. ASCII 글자·숫자·`-`·`_` 1~64자. 한 프로세스에 클라이언트가 여럿이면 하나씩 엽니다 |
+| `SessionJournal::take_sessions()` | 이전 리더가 남긴 것: 마지막 체크포인트, 또는 handoff의 정확한 세션 |
+| `SessionJournal::follow(&handoff)` | 클라이언트의 체크포인트를 `journal_interval`마다, 바뀌었을 때만 씁니다 |
+| `SessionJournal::hand_off(sessions)` | 요청한 handoff 뒤 `handoff.take_sessions()`로 저널을 끝냅니다 |
+| `SessionJournal::clear()` | 정상 종료 뒤 저널을 비우고 끝냅니다 |
+
+이어받는 프로세스가 받는 것:
+
+- RESUMED이고 **READY는 오지 않으며**, 캐시는 비어 있습니다(handoff와 같습니다).
+- 이전 리더가 마지막 체크포인트 뒤에 처리한 이벤트를 **다시** 받습니다(최소 한 번). 핸들러는 반복된 이벤트를 견뎌야 합니다. 인터랙션의 두 번째 응답은 Discord가 40060으로 거절합니다.
+- 이전 프로세스가 멈출 때 실행 중이던 핸들러 호출은 끊깁니다. 그 이벤트는 마지막 체크포인트 전에 핸들러에 넘어간 것이 아니면 다시 옵니다.
+- 더 이상 재개할 수 없는 세션은 경고를 남기고 IDENTIFY합니다. READY가 평소처럼 옵니다.
+
+리더를 일부러 바꿀 때(업데이트)는 새 프로그램을 대기 프로세스로 띄우고, 옛 리더에서 handoff를 요청해 클라이언트가 멈추기를 기다린 뒤 `journal.hand_off(handoff.take_sessions())`를 부릅니다. 옛 프로세스가 잠금을 놓으면 대기 프로세스가 정확한 세션을 재개합니다.
+
+한계:
+
+- **호스트 하나.** 모든 프로세스가 로컬 파일 시스템의 같은 디렉터리를 봐야 합니다. 네트워크 파일 시스템은 파일 잠금을 믿을 수 없는 경우가 많습니다. 여러 호스트라면 직접 임대(lease)를 두고 `checkpoint()`를 다른 호스트가 읽을 수 있는 곳에 저장합니다.
+- **멈춘 리더는 잠금을 계속 쥡니다.** 프로세스가 끝나야 풀립니다. 멈춘 프로세스를 끝내는 일은 그 프로세스를 감독하는 쪽의 몫입니다.
+- **대기 프로세스는 누군가 띄워 두어야 합니다**: 유닛 둘, 디렉터리를 공유하는 컨테이너 둘, 또는 끝난 자식을 다시 띄우는 부모. 이 모듈은 프로세스를 띄우지 않습니다.
+- **봇을 끄려면 대기 프로세스부터 끕니다**(또는 전부 한꺼번에). 대기 프로세스는 일부러 끈 리더와 죽은 리더를 구분하지 못합니다. 대기 프로세스가 남은 채 리더가 끝나면 그 프로세스가 봇을 돌립니다.
+- 프로세스가 돌고 있을 수 있는 동안 **`leader.lock`을 지우지 않습니다.** 새 파일은 다른 잠금입니다.
+- 아직 실제 Discord로 확인하지 않았습니다(테스트는 로컬 게이트웨이 하니스와 강제 종료한 자식 프로세스를 씁니다).
+
+설계와 Decision Log: `docs/design/gateway-failover.md`.
 
 ## 기본 Allowed Mentions와 캐시 백엔드 (2.2.0)
 

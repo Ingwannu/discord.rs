@@ -75,6 +75,9 @@ pub mod permissions;
 /// Commonly used discord.rs types re-exported for application code.
 pub mod prelude;
 // Docs in the file's `//!` header only (see `formatters`).
+#[cfg(all(feature = "failover", any(unix, windows)))]
+// Docs in the file's `//!` header only (see `formatters`).
+pub mod failover;
 pub mod request;
 /// Interaction response and message response builders.
 pub mod response;

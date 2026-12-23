@@ -9007,6 +9007,267 @@ async fn a_handed_off_session_is_resumed_by_the_next_process_with_the_unhandled_
     server.abort();
 }
 
+/// Three processes, two of which stop without notice (their tasks are
+/// aborted: the connection ends with no close frame, as when a process is
+/// killed). Each next process resumes from the last checkpoint:
+///
+/// - process 1 stops while a handler is stuck and one event waits behind it:
+///   the waiting event is replayed, the handled ones are not;
+/// - process 2 handles one more event after its checkpoint and stops: that
+///   event is delivered again to process 3 (at least once).
+#[tokio::test]
+async fn a_process_that_stops_without_notice_is_resumed_from_its_last_checkpoint() {
+    let (closes_tx, mut closes_rx) = mpsc::unbounded_channel();
+    let (resumes_tx, mut resumes_rx) = mpsc::unbounded_channel();
+    // Lets the script send sequence 6 once the test has taken process 2's
+    // checkpoint.
+    let after_checkpoint = Arc::new(tokio::sync::Notify::new());
+    let url_cell = Arc::new(std::sync::OnceLock::<String>::new());
+    let url_for_script = Arc::clone(&url_cell);
+    let script_gate = Arc::clone(&after_checkpoint);
+    let (url, server) = spawn_session_gateway(move |mut socket, opening| {
+        let closes_tx = closes_tx.clone();
+        let resumes_tx = resumes_tx.clone();
+        let after_checkpoint = Arc::clone(&script_gate);
+        let resume_url = url_for_script.get().cloned().unwrap_or_default();
+        async move {
+            if opening["op"] == json!(2) {
+                send_handoff_dispatch(&mut socket, 1, "READY", handoff_ready_payload(&resume_url))
+                    .await;
+                for (sequence, content) in [(2, "two"), (3, "slow"), (4, "four")] {
+                    send_handoff_dispatch(
+                        &mut socket,
+                        sequence,
+                        "MESSAGE_CREATE",
+                        handoff_message(&sequence.to_string(), content),
+                    )
+                    .await;
+                }
+            } else {
+                resumes_tx.send(opening.clone()).unwrap();
+                match opening["d"]["seq"].as_u64().unwrap() {
+                    // Process 2: the event process 1 never handed out, then
+                    // one more after the test took the checkpoint.
+                    3 => {
+                        send_handoff_dispatch(
+                            &mut socket,
+                            4,
+                            "MESSAGE_CREATE",
+                            handoff_message("4", "four"),
+                        )
+                        .await;
+                        send_handoff_dispatch(&mut socket, 5, "RESUMED", Value::Null).await;
+                        after_checkpoint.notified().await;
+                        send_handoff_dispatch(
+                            &mut socket,
+                            6,
+                            "MESSAGE_CREATE",
+                            handoff_message("6", "six"),
+                        )
+                        .await;
+                    }
+                    // Process 3: everything after process 2's checkpoint.
+                    5 => {
+                        send_handoff_dispatch(
+                            &mut socket,
+                            6,
+                            "MESSAGE_CREATE",
+                            handoff_message("6", "six"),
+                        )
+                        .await;
+                        send_handoff_dispatch(&mut socket, 7, "RESUMED", Value::Null).await;
+                    }
+                    other => panic!("unexpected RESUME at sequence {other}"),
+                }
+            }
+            closes_tx
+                .send(client_close_code(&mut socket).await)
+                .unwrap();
+        }
+    })
+    .await;
+    url_cell.set(url.clone()).unwrap();
+    let client = |recorder: &HandoffRecorder, handoff: &super::GatewayHandoff| {
+        super::Client::builder("token", crate::gateway_intents::GUILDS)
+            .gateway_config(crate::ws::GatewayConnectionConfig::new(url.clone()))
+            .event_handler(recorder.clone())
+            .handoff(handoff.clone())
+    };
+    // What the next process is given: the checkpoint as it crosses the
+    // process boundary.
+    let stored = |handoff: &super::GatewayHandoff| -> Vec<super::GatewaySession> {
+        serde_json::from_str(&serde_json::to_string(&handoff.checkpoint()).unwrap()).unwrap()
+    };
+
+    // Process 1.
+    let first = HandoffRecorder::default();
+    let handoff = super::GatewayHandoff::new();
+    assert!(
+        handoff.checkpoint().is_empty(),
+        "nothing before the client starts"
+    );
+    let run = tokio::spawn(client(&first, &handoff).start());
+    first.wait_for("slow").await;
+    let checkpoint = stored(&handoff);
+    assert_eq!(checkpoint.len(), 1);
+    assert_eq!(checkpoint[0].session_id(), "session-a");
+    assert_eq!(
+        checkpoint[0].sequence(),
+        3,
+        "the last event handed to the handler; 4 waits behind the stuck call"
+    );
+    assert_eq!(checkpoint[0].shard(), (0, 1));
+    assert_eq!(checkpoint[0].application_id(), Some(test_id(12)));
+    assert_eq!(checkpoint[0].user_id(), Some(test_id(11)));
+    assert!(checkpoint[0].resume_gateway_url().is_some());
+    assert!(
+        !handoff.is_requested(),
+        "a checkpoint asks nothing of the client"
+    );
+    run.abort();
+    assert_eq!(
+        closes_rx.recv().await.unwrap(),
+        None,
+        "no close frame: Discord keeps the session"
+    );
+    assert_eq!(first.seen(), vec!["READY", "two", "slow"]);
+
+    // Process 2.
+    let second = HandoffRecorder::default();
+    let handoff = super::GatewayHandoff::new();
+    let run = tokio::spawn(
+        client(&second, &handoff)
+            .resume_sessions(checkpoint.clone())
+            .start(),
+    );
+    let resume = tokio::time::timeout(Duration::from_secs(10), resumes_rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(resume["d"]["session_id"], json!("session-a"));
+    assert_eq!(resume["d"]["seq"], json!(3));
+    second.wait_for("RESUMED").await;
+    let checkpoint = stored(&handoff);
+    assert_eq!(checkpoint.len(), 1);
+    assert_eq!(checkpoint[0].session_id(), "session-a");
+    assert_eq!(checkpoint[0].sequence(), 5);
+    assert_eq!(
+        checkpoint[0].user_id(),
+        Some(test_id(11)),
+        "carried over from the first READY"
+    );
+    after_checkpoint.notify_one();
+    second.wait_for("six").await;
+    run.abort();
+    assert_eq!(closes_rx.recv().await.unwrap(), None);
+    assert_eq!(
+        second.seen(),
+        vec!["four", "RESUMED", "six"],
+        "four was replayed; two and slow were handed out before the checkpoint"
+    );
+
+    // Process 3, from the checkpoint taken before `six`.
+    let third = HandoffRecorder::default();
+    let handoff = super::GatewayHandoff::new();
+    let run = tokio::spawn(client(&third, &handoff).resume_sessions(checkpoint).start());
+    let resume = tokio::time::timeout(Duration::from_secs(10), resumes_rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(resume["d"]["seq"], json!(5));
+    third.wait_for("RESUMED").await;
+    assert_eq!(
+        third.seen(),
+        vec!["six", "RESUMED"],
+        "handled by process 2 after its checkpoint, so delivered again"
+    );
+
+    // A handoff still works on a client that was checkpointed, and records
+    // the same session a checkpoint reports.
+    assert_eq!(stored(&handoff)[0].sequence(), 7);
+    handoff.request();
+    assert_eq!(closes_rx.recv().await.unwrap(), Some(4000));
+    tokio::time::timeout(Duration::from_secs(10), run)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(
+        handoff.checkpoint().is_empty(),
+        "a stopped shard is no longer checkpointed"
+    );
+    let sessions = handoff.take_sessions();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].session_id(), "session-a");
+    assert_eq!(sessions[0].sequence(), 7);
+    server.abort();
+}
+
+/// A shard that is between sessions (Discord refused the RESUME and the
+/// shard identifies again) is not checkpointed with the session it lost.
+#[tokio::test]
+async fn a_session_discord_ended_leaves_the_checkpoint_until_the_next_ready_is_handled() {
+    let (openings_tx, mut openings_rx) = mpsc::unbounded_channel();
+    let ready_gate = Arc::new(tokio::sync::Notify::new());
+    let script_gate = Arc::clone(&ready_gate);
+    let (url, server) = spawn_session_gateway(move |mut socket, opening| {
+        let openings_tx = openings_tx.clone();
+        let ready_gate = Arc::clone(&script_gate);
+        async move {
+            use futures_util::SinkExt;
+            openings_tx.send(opening["op"].clone()).unwrap();
+            if opening["op"] == json!(6) {
+                // INVALID_SESSION, not resumable.
+                let invalid = json!({ "op": 9, "d": false });
+                socket
+                    .send(tokio_tungstenite::tungstenite::Message::Text(
+                        invalid.to_string().into(),
+                    ))
+                    .await
+                    .unwrap();
+            } else {
+                ready_gate.notified().await;
+                send_handoff_dispatch(&mut socket, 1, "READY", fake_handoff_ready()).await;
+            }
+            client_close_code(&mut socket).await;
+        }
+    })
+    .await;
+    let recorder = HandoffRecorder::default();
+    let handoff = super::GatewayHandoff::new();
+    let inherited = super::GatewaySession::for_test("session-old", 40, Some(&url), (0, 1), 1);
+    let run = tokio::spawn(
+        super::Client::builder("token", crate::gateway_intents::GUILDS)
+            .gateway_config(crate::ws::GatewayConnectionConfig::new(url))
+            .event_handler(recorder.clone())
+            .handoff(handoff.clone())
+            .resume_sessions([inherited.clone()])
+            .start(),
+    );
+    assert_eq!(openings_rx.recv().await.unwrap(), json!(6), "RESUME first");
+    // The shard waits two seconds after INVALID_SESSION and then identifies.
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(15), openings_rx.recv())
+            .await
+            .unwrap()
+            .unwrap(),
+        json!(2),
+        "IDENTIFY after the refusal"
+    );
+    assert!(
+        handoff.checkpoint().is_empty(),
+        "the refused session is gone and the new one has no READY yet"
+    );
+    ready_gate.notify_one();
+    recorder.wait_for("READY").await;
+    let checkpoint = handoff.checkpoint();
+    assert_eq!(checkpoint.len(), 1);
+    assert_eq!(checkpoint[0].session_id(), "session");
+    assert_eq!(checkpoint[0].sequence(), 1);
+    run.abort();
+    server.abort();
+}
+
 /// A session opened with other intents (or for another shard layout) is not
 /// resumed: the shard identifies and READY follows.
 #[tokio::test]

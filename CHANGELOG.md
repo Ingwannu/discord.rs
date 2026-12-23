@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 3.3.0 - Unreleased
+
+### Added
+- **Crash failover**: a bot whose process ends without notice (a crash, `SIGKILL`, out of memory) is taken over by a waiting process that RESUMEs its gateway sessions instead of identifying, so the bot does not go offline, no session start is spent, and Discord replays the events that arrived in between. Until now a session could only be passed on by a process that stopped on request (`GatewayHandoff::request`).
+  - `GatewayHandoff::checkpoint()` (`gateway` feature): the sessions a client's shards could be resumed from if the process stopped right now. It needs no `request()`, closes nothing, and can be called at any time. A shard is listed once the READY of its session has reached the event handler, and no longer once Discord ended the session or the shard stopped; a session passed to `resume_sessions` is listed from the moment the client starts, unchanged until its shard runs.
+  - The new `failover` feature (`discordrs::failover`, depends on `gateway` and the `fs4` crate; Unix and Windows):
+    - `Failover::new(directory)` with `lead()` (waits until this process is the leader) and `try_lead()`. The leader holds an operating-system lock on `leader.lock` in the directory; the operating system releases it when the process ends, however it ends, and a waiting process becomes the leader within `poll_interval` (100 ms by default). No process decides that another one is dead, so no wrong decision can make two leaders.
+    - `Leader::journal(name)` opens a `SessionJournal` per client (one per bot account; several clients in one process share the leader). `take_sessions()` returns what the previous leader left, `follow(&handoff)` writes the client's checkpoint to `<name>.sessions.json` every `journal_interval` (one second by default, only when it changed, by writing a scratch file and renaming it), `hand_off(sessions)` ends the journal with the exact sessions of a requested handoff, and `clear()` ends it empty after a normal shutdown. Nothing is written after either: a write of the follower that was already running finishes first, and the lock is kept until it has.
+    - The directory is created with mode 0700 and its files with 0600 on Unix: a session id continues a session together with the bot token.
+  - What the process that takes over gets: RESUMED and **no READY**, an empty cache, and the events since the old leader's last checkpoint **again** (at least once; Discord rejects a second interaction response with 40060). A handler call that was running when the old process stopped is cut off, and its event is not replayed if it was handed out before the last checkpoint. A session that can no longer be resumed costs a warning, and the shard identifies.
+  - Limits: one host with a local file system (the lock is a file lock); a leader that hangs without ending keeps the lock (ending it is the supervisor's job); the module starts no processes; do not delete `leader.lock` while a process may run; with multi-process sharding every child is its own client.
+  - `examples/failover_bot.rs`, and the design record with its Decision Logs in `docs/design/gateway-failover.md`.
+- Not verified against Discord yet: the tests run three processes' worth of clients against the local gateway harness (stop without a close frame, RESUME from the checkpoint, replay) and kill a real child process that holds the lock.
+
+### Migration notes
+- Nothing to change: `checkpoint()` and the `failover` feature are additions, and a client without them behaves as in 3.2.1.
+
 ## 3.2.1 - 2026-11-11
 
 ### Fixed

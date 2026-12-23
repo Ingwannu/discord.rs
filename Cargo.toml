@@ -1,6 +1,6 @@
 [package]
 name = "discordrs"
-version = "3.2.1"
+version = "3.3.0"
 edition = "2021"
 rust-version = "1.88"
 description = "discord.rs - Standalone Discord bot framework with Components V2, Gateway, and HTTP client"
@@ -49,6 +49,9 @@ gateway = [
 cache = []
 collectors = ["gateway"]
 sharding = ["gateway"]
+# Crash failover: a lock file decides which process runs the bot, and a
+# session journal lets the next one resume (src/failover.rs).
+failover = ["gateway", "dep:fs4"]
 zstd-stream = ["gateway", "dep:zstd"]
 # `voice` includes DAVE (`davey`): Discord rejects clients without DAVE
 # support from every non-Stage voice channel since 2026-03-01 (close code
@@ -140,6 +143,9 @@ sha2 = { version = "0.10", optional = true }
 # Clears the runtime's DAVE key material on drop. Already built for `voice`
 # (chacha20poly1305, openmls_rust_crypto depend on it).
 zeroize = { version = "1.8", optional = true }
+# Operating-system file locks without `unsafe`; std's `File::try_lock` needs
+# Rust 1.89, above this crate's MSRV.
+fs4 = { version = "1.1", default-features = false, features = ["sync"], optional = true }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
@@ -161,6 +167,10 @@ required-features = ["gateway", "cache"]
 [[example]]
 name = "collector_bot"
 required-features = ["gateway", "collectors"]
+
+[[example]]
+name = "failover_bot"
+required-features = ["failover"]
 
 [[example]]
 name = "gateway_bot"

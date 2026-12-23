@@ -52,7 +52,7 @@ use super::client::SupervisorCallback;
 use super::client::{
     EventCallback, GatewayClient, GatewayCommand, GatewayExit, GATEWAY_COMMAND_QUEUE_CAPACITY,
 };
-use super::handoff::{match_sessions, GatewayHandoff, GatewaySession};
+use super::handoff::{match_sessions, GatewayHandoff, GatewaySession, RunningShard, SessionBeacon};
 use super::messenger::ShardMessenger;
 #[cfg(feature = "sharding")]
 use super::supervisor::{failure_raised, lock_sharding_manager, FleetFailure, ShardSupervisor};
@@ -2263,6 +2263,9 @@ impl ClientBuilder {
             intents,
         )
         .remove(&shard.0);
+        if let Some(handoff) = handoff.as_ref() {
+            handoff.begin(session.as_ref());
+        }
         let runtime = SharedRuntime::new(
             &token,
             application_id,
@@ -2378,6 +2381,9 @@ impl ClientBuilder {
         let handler = handler.ok_or("event_handler is required")?;
         let total_shards = shard_count.max(1);
         let sessions = match_sessions(resume_sessions, 0..total_shards, total_shards, intents);
+        if let Some(handoff) = handoff.as_ref() {
+            handoff.begin(sessions.values());
+        }
         // Even with a manual shard count, /gateway/bot supplies how many
         // shards may IDENTIFY concurrently and the session-start budget the
         // built-in IDENTIFY gate enforces. Starting without the budget would
@@ -2464,6 +2470,9 @@ impl ClientBuilder {
             auto_shard_plan.total_shards,
             intents,
         );
+        if let Some(handoff) = handoff.as_ref() {
+            handoff.begin(sessions.values());
+        }
         let runtime = SharedRuntime::new(
             &token,
             application_id,
@@ -2979,6 +2988,11 @@ async fn start_gateway_shard(
         session,
     } = launch;
     let handoff = runtime.handoff.clone();
+    // Dropped on every way out of this function: a shard that stopped is no
+    // longer part of the client's checkpoint.
+    let checkpoint = handoff
+        .as_ref()
+        .map(|handoff| handoff.shard_checkpoint(shard.0));
 
     #[cfg(feature = "sharding")]
     let fleet_failure = shard_control.failure.clone();
@@ -3077,6 +3091,20 @@ async fn start_gateway_shard(
     // After `shard`, so the resume URL is normalized with the shard's config.
     if let Some(session) = session.as_ref() {
         gateway = gateway.resume_from(session);
+    }
+    if let (Some(checkpoint), Some(ledger)) = (checkpoint.as_ref(), ledger.as_ref()) {
+        let beacon = Arc::new(SessionBeacon::default());
+        // Publishes the session a resumed shard was given before the entry
+        // below replaces the inherited one, so no checkpoint taken in
+        // between (from another thread) misses the session.
+        gateway = gateway.session_beacon(Arc::clone(&beacon));
+        checkpoint.running(RunningShard {
+            shard,
+            intents,
+            beacon,
+            ledger: Arc::clone(ledger),
+            http: Arc::clone(&runtime.http),
+        });
     }
     #[cfg(feature = "sharding")]
     let mut fault_publisher = None;

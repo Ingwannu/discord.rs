@@ -19,6 +19,7 @@ use crate::bitfield::Intents;
 use crate::event::{Event, EventKind};
 #[cfg(doc)]
 use crate::gateway::ClientBuilder;
+use crate::http::DiscordHttpClient;
 use crate::model::{ApplicationId, UserId};
 
 /// Characters of a session id that `Debug` output and logs show. Enough to
@@ -46,6 +47,9 @@ const SESSION_ID_HINT_CHARS: usize = 6;
 /// A session must be resumed once at most: delete the file once it has been
 /// read. Resuming an old snapshot a second time replays events the first
 /// resume already delivered (or fails, and the shard identifies anew).
+/// A [checkpoint](GatewayHandoff::checkpoint) kept for a process that may
+/// stop without notice accepts exactly that: it stays where it is until a
+/// newer one replaces it.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GatewaySession {
     session_id: String,
@@ -224,6 +228,17 @@ impl fmt::Debug for SessionIdHint<'_> {
 /// - Events a running handler's collector or `fetch_members` consumed after
 ///   the request are replayed as well.
 ///
+/// # A process that stops without a handoff
+///
+/// A process that crashes or is killed cannot call [`request`](Self::request),
+/// but Discord keeps its sessions for a while all the same (the connections
+/// end without a close frame). [`checkpoint`](Self::checkpoint) returns, at
+/// any time while the client runs, the sessions as the next process could
+/// resume them. Store them regularly somewhere that outlives the process and
+/// the process that replaces a crashed one resumes instead of identifying.
+/// The `failover` feature (`discordrs::failover`) does this with a file, and
+/// decides with a lock file which of several waiting processes takes over.
+///
 /// ```no_run
 /// use std::io::Write;
 ///
@@ -287,6 +302,36 @@ struct HandoffShared {
     // Written by each shard runtime once its handoff finished, read by
     // `take_sessions`; locked only to insert or drain.
     sessions: StdMutex<BTreeMap<u32, GatewaySession>>,
+    // Written by the client when it starts and by each shard runtime when it
+    // starts and stops, read by `checkpoint`; never held across an await.
+    live: StdMutex<LiveShards>,
+}
+
+/// The shards of a client as [`GatewayHandoff::checkpoint`] sees them.
+#[derive(Default)]
+struct LiveShards {
+    /// Set when the client starts its shards. Before that an empty table
+    /// means "not started yet", after it "no shard has a resumable session":
+    /// a journal must not replace stored sessions with the first.
+    started: bool,
+    shards: BTreeMap<u32, LiveEntry>,
+}
+
+enum LiveEntry {
+    /// A session passed to [`ClientBuilder::resume_sessions`] whose shard has
+    /// not started its gateway client yet. Still resumable exactly as it was
+    /// received, so a process that stops this early passes it on unchanged.
+    Inherited(GatewaySession),
+    Running(RunningShard),
+}
+
+impl LiveEntry {
+    fn session(&self) -> Option<GatewaySession> {
+        match self {
+            Self::Inherited(session) => Some(session.clone()),
+            Self::Running(shard) => shard.session(),
+        }
+    }
 }
 
 impl GatewayHandoff {
@@ -297,6 +342,7 @@ impl GatewayHandoff {
             shared: Arc::new(HandoffShared {
                 requested,
                 sessions: StdMutex::new(BTreeMap::new()),
+                live: StdMutex::new(LiveShards::default()),
             }),
         }
     }
@@ -327,6 +373,82 @@ impl GatewayHandoff {
             .collect()
     }
 
+    /// The sessions the client's shards could be resumed from if the process
+    /// stopped right now, ordered by shard id. Unlike
+    /// [`take_sessions`](Self::take_sessions) it needs no
+    /// [`request`](Self::request), closes nothing, and can be called at any
+    /// time and as often as needed: it is how a process prepares for
+    /// stopping without notice (see the type docs).
+    ///
+    /// A shard is listed while it holds a session whose READY has reached
+    /// the event handler. A shard that is identifying, or waiting for its
+    /// turn to, is left out: the next process identifies it. The list is
+    /// empty before the client has started.
+    ///
+    /// The sequence number has the meaning it has in a handoff: the last
+    /// event that was given to the event handler, so events this process
+    /// read but had not handed out are replayed. What differs is what
+    /// happens to the events after the checkpoint was taken:
+    ///
+    /// - Events handed to the handler between the checkpoint and the moment
+    ///   the process stopped are delivered again to the process that resumes
+    ///   from it (at least once). Handlers must tolerate that; Discord
+    ///   rejects a second response to an interaction with error 40060.
+    /// - A handler call that was running when the process stopped is cut
+    ///   off, and its event is not replayed if it was handed out before the
+    ///   checkpoint.
+    ///
+    /// A shorter interval between checkpoints means fewer repeated events.
+    /// When the session can no longer be resumed (too old, or already ended
+    /// by Discord), the resuming shard identifies anew as after any handoff.
+    pub fn checkpoint(&self) -> Vec<GatewaySession> {
+        self.lock_live()
+            .shards
+            .values()
+            .filter_map(LiveEntry::session)
+            .collect()
+    }
+
+    /// [`checkpoint`](Self::checkpoint), or `None` while the client has not
+    /// started its shards: nothing is known about its sessions yet, which is
+    /// not the same as having none.
+    #[cfg_attr(
+        not(any(all(feature = "failover", any(unix, windows)), test)),
+        expect(dead_code, reason = "read by the failover journal only")
+    )]
+    pub(crate) fn checkpoint_once_started(&self) -> Option<Vec<GatewaySession>> {
+        let live = self.lock_live();
+        live.started.then(|| {
+            live.shards
+                .values()
+                .filter_map(LiveEntry::session)
+                .collect()
+        })
+    }
+
+    /// The client is about to start its shards; `inherited` are the sessions
+    /// they resume. From here on [`checkpoint`](Self::checkpoint) is
+    /// complete: a shard that has not started yet is listed with the session
+    /// it was given.
+    pub(crate) fn begin<'a>(&self, inherited: impl IntoIterator<Item = &'a GatewaySession>) {
+        let mut live = self.lock_live();
+        live.started = true;
+        for session in inherited {
+            live.shards
+                .entry(session.shard_id)
+                .or_insert_with(|| LiveEntry::Inherited(session.clone()));
+        }
+    }
+
+    /// The checkpoint entry of shard `shard_id`, removed again when the
+    /// returned guard is dropped.
+    pub(crate) fn shard_checkpoint(&self, shard_id: u32) -> ShardCheckpoint {
+        ShardCheckpoint {
+            handoff: self.clone(),
+            shard_id,
+        }
+    }
+
     /// Resolves once the handoff was requested.
     pub(crate) async fn requested(&self) {
         let mut requested = self.shared.requested.subscribe();
@@ -346,6 +468,139 @@ impl GatewayHandoff {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+
+    fn lock_live(&self) -> StdMutexGuard<'_, LiveShards> {
+        self.shared
+            .live
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// A shard's entry in its client's checkpoint table.
+///
+/// Dropping it removes the entry, on every way out of the shard's runtime: a
+/// shard that stopped is no longer offered for a resume (a handed-off shard
+/// has recorded its session for [`GatewayHandoff::take_sessions`] by then).
+pub(crate) struct ShardCheckpoint {
+    handoff: GatewayHandoff,
+    shard_id: u32,
+}
+
+impl ShardCheckpoint {
+    /// The shard's gateway client is about to run: from now on a checkpoint
+    /// reads the session it holds instead of the one it was given.
+    pub(crate) fn running(&self, shard: RunningShard) {
+        self.handoff
+            .lock_live()
+            .shards
+            .insert(self.shard_id, LiveEntry::Running(shard));
+    }
+}
+
+impl Drop for ShardCheckpoint {
+    fn drop(&mut self) {
+        self.handoff.lock_live().shards.remove(&self.shard_id);
+    }
+}
+
+/// What RESUME needs besides a sequence number, as a shard's gateway client
+/// holds it right now.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct LiveSession {
+    pub(crate) session_id: String,
+    /// READY's resume URL without this client's query parameters.
+    pub(crate) resume_gateway_url: Option<String>,
+    /// How many READY dispatches the read loop had read when it published
+    /// this session. The [`DeliveryLedger`] counts the same READYs as its
+    /// epoch, which is what pairs a session with its sequence numbers (see
+    /// [`RunningShard::session`]).
+    pub(crate) readies: u64,
+}
+
+impl fmt::Debug for LiveSession {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("LiveSession")
+            .field("session_id", &SessionIdHint(&self.session_id))
+            .field("resume_gateway_url", &self.resume_gateway_url)
+            .field("readies", &self.readies)
+            .finish()
+    }
+}
+
+/// Where a shard's gateway client publishes the session it holds, for
+/// [`GatewayHandoff::checkpoint`].
+#[derive(Default)]
+pub(crate) struct SessionBeacon {
+    // Written by the shard's gateway client (on READY, when it drops a
+    // session, when it forgets a resume URL), read by `checkpoint`; locked
+    // for one store or one clone.
+    live: StdMutex<Option<LiveSession>>,
+}
+
+impl SessionBeacon {
+    pub(crate) fn publish(&self, session: Option<LiveSession>) {
+        *self.lock() = session;
+    }
+
+    pub(crate) fn current(&self) -> Option<LiveSession> {
+        self.lock().clone()
+    }
+
+    fn lock(&self) -> StdMutexGuard<'_, Option<LiveSession>> {
+        self.live
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// A running shard as [`GatewayHandoff::checkpoint`] reads it.
+pub(crate) struct RunningShard {
+    pub(crate) shard: (u32, u32),
+    pub(crate) intents: u64,
+    pub(crate) beacon: Arc<SessionBeacon>,
+    pub(crate) ledger: Arc<DeliveryLedger>,
+    /// For the application id, which READY may still change.
+    pub(crate) http: Arc<DiscordHttpClient>,
+}
+
+impl RunningShard {
+    /// The session this shard could be resumed from right now.
+    ///
+    /// ```text
+    /// [Decision Log]
+    /// - 목적과 의도: 프로세스가 예고 없이 죽어도 다음 프로세스가 RESUME할 수 있게, 실행 중에 언제든 세션
+    ///   스냅샷을 만든다.
+    /// - 기존 구현 및 제약 조건: session id와 resume URL은 게이트웨이 클라이언트(읽기 루프)가 갖고, 재개점은
+    ///   전달 장부(처리기·디스패처)가 갖는다. 둘은 다른 태스크에서 바뀐다. 읽기 루프는 READY를 읽자마자
+    ///   session id를 바꾸고 그 뒤에 이벤트를 파이프라인에 넘기므로, 새 session id와 옛 세션의 sequence가
+    ///   함께 보이는 순간이 있다. 그 조합으로 RESUME하면 Discord가 세션을 버린다.
+    /// - 검토한 주요 대안: (1) 두 값을 그대로 읽어 합친다: 위의 잘못된 조합이 나온다. (2) session id도
+    ///   장부가 READY 이벤트에서 꺼내 한 잠금 안에 둔다: 조합은 정확하지만 클라이언트가 세션을 버린 것
+    ///   (INVALID_SESSION, 4007, 4009)을 장부가 모른다. (3) 클라이언트가 session id와 함께 "지금까지 읽은
+    ///   READY 수"를 공개하고, 장부의 세션 번호(처리기가 본 READY 수)와 같을 때만 스냅샷을 만든다.
+    /// - 선택한 방식: (3).
+    /// - 다른 대안 대신 이 방식을 선택한 이유: 두 값을 읽는 순서와 무관하게 같은 세션의 것만 짝이 된다.
+    ///   짝이 안 맞는 동안에는 스냅샷이 없고(다음 프로세스는 IDENTIFY), 그 시간은 READY가 핸들러에 닿을
+    ///   때까지다. 세션이 버려지면 바로 사라진다. 읽기 루프에는 잠금 한 번(READY·세션 폐기 때만)이 더해진다.
+    /// - 장점, 단점 및 영향: 스냅샷을 읽는 쪽은 샤드마다 짧은 잠금 두 번을 잡는다(서로 겹치지 않음).
+    ///   handoff에서 넘겨받은 세션은 READY가 없으므로 양쪽 모두 0에서 시작해 짝이 맞는다.
+    /// ```
+    fn session(&self) -> Option<GatewaySession> {
+        let live = self.beacon.current()?;
+        let point = self.ledger.resume_point_of(live.readies)?;
+        Some(
+            HandedOffShard {
+                session_id: live.session_id,
+                resume_gateway_url: live.resume_gateway_url,
+                shard: self.shard,
+                intents: self.intents,
+                application_id: self.http.application_id(),
+            }
+            .into_session(point),
+        )
+    }
 }
 
 impl Default for GatewayHandoff {
@@ -360,11 +615,13 @@ impl fmt::Debug for GatewayHandoff {
             .debug_struct("GatewayHandoff")
             .field("requested", &self.is_requested())
             .field("recorded_sessions", &self.lock_sessions().len())
+            .field("checkpointed_shards", &self.lock_live().shards.len())
             .finish()
     }
 }
 
-/// Builds the snapshot of one shard after its handoff.
+/// Builds the snapshot of one shard: after its handoff, or for a checkpoint
+/// while it runs.
 pub(crate) struct HandedOffShard {
     pub(crate) session_id: String,
     /// READY's resume URL without this client's query parameters.
@@ -654,7 +911,23 @@ impl DeliveryLedger {
     /// latest READY the read loop queued, or the handler has not yet been
     /// given it: the next process must identify to receive a READY.
     pub(crate) fn resume_point(&self) -> Option<ResumePoint> {
+        self.resume_point_in(&self.lock())
+    }
+
+    /// [`Self::resume_point`] while the shard runs, for the session the
+    /// gateway client published after reading `readies` READY dispatches.
+    /// `None` as well while the processor has seen another number of READYs:
+    /// its sequence numbers then belong to another session than the
+    /// published one (see [`RunningShard::session`]).
+    pub(crate) fn resume_point_of(&self, readies: u64) -> Option<ResumePoint> {
         let state = self.lock();
+        if state.epoch != readies {
+            return None;
+        }
+        self.resume_point_in(&state)
+    }
+
+    fn resume_point_in(&self, state: &LedgerState) -> Option<ResumePoint> {
         if self.ready_read.load(Ordering::SeqCst) != state.epoch || !state.ready_handed {
             return None;
         }
@@ -1034,5 +1307,175 @@ mod tests {
         );
         assert!(matches!(outcome, Enqueued::Halted));
         assert_eq!(ledger.resume_point().unwrap().sequence, 10);
+    }
+
+    fn live(session_id: &str, readies: u64) -> LiveSession {
+        LiveSession {
+            session_id: session_id.to_string(),
+            resume_gateway_url: Some("wss://resume.example".to_string()),
+            readies,
+        }
+    }
+
+    fn running(ledger: &Arc<DeliveryLedger>, beacon: &Arc<SessionBeacon>) -> RunningShard {
+        RunningShard {
+            shard: (0, 1),
+            intents: 1,
+            beacon: Arc::clone(beacon),
+            ledger: Arc::clone(ledger),
+            http: Arc::new(DiscordHttpClient::new("token", Some(test_id(7)))),
+        }
+    }
+
+    /// The read loop reads a READY and `last - 1` more dispatches, and all
+    /// of them reach the handler.
+    fn a_session_handled_through(ledger: &DeliveryLedger, last: u64) {
+        ledger.note_read("READY");
+        assert!(route(ledger, DeliveryLane::Regular, &event("READY", 1)));
+        ledger.handed(DeliveryLane::Regular);
+        for sequence in 2..=last {
+            assert!(route(
+                ledger,
+                DeliveryLane::Regular,
+                &event("MESSAGE_CREATE", sequence)
+            ));
+            ledger.handed(DeliveryLane::Regular);
+        }
+    }
+
+    /// The gateway client changes the session id as soon as it reads READY;
+    /// the ledger learns of the new session only when the processor routes
+    /// that READY. Whatever is read in between must not be put together.
+    #[test]
+    fn a_checkpoint_pairs_a_session_only_with_its_own_sequence_numbers() {
+        let ledger = Arc::new(DeliveryLedger::default());
+        let beacon = Arc::new(SessionBeacon::default());
+        let shard = running(&ledger, &beacon);
+        assert!(
+            shard.session().is_none(),
+            "no session before the first READY"
+        );
+
+        a_session_handled_through(&ledger, 5);
+        assert!(
+            shard.session().is_none(),
+            "the processor is ahead of the published session"
+        );
+        beacon.publish(Some(live("session-a", 1)));
+        let session = shard.session().unwrap();
+        assert_eq!(session.session_id(), "session-a");
+        assert_eq!(session.sequence(), 5);
+        assert_eq!(session.resume_gateway_url(), Some("wss://resume.example"));
+        assert_eq!(session.shard(), (0, 1));
+        assert_eq!(session.application_id(), Some(test_id(7)));
+        assert_eq!(session.user_id(), Some(test_id(9)), "from READY");
+
+        // The read loop has read the next session's READY; the processor
+        // still holds the old session's sequence 5.
+        beacon.publish(Some(live("session-b", 2)));
+        assert!(
+            shard.session().is_none(),
+            "session-b must not be resumed at session-a's sequence"
+        );
+        a_session_handled_through(&ledger, 1);
+        let session = shard.session().unwrap();
+        assert_eq!(session.session_id(), "session-b");
+        assert_eq!(session.sequence(), 1);
+
+        // The gateway client dropped the session (INVALID_SESSION, 4007, 4009).
+        beacon.publish(None);
+        assert!(shard.session().is_none());
+        assert_eq!(
+            ledger.resume_point_of(1),
+            None,
+            "the ledger is at its second session"
+        );
+        assert_eq!(
+            ledger.resume_point_of(2),
+            ledger.resume_point(),
+            "the same point as a handoff would record"
+        );
+    }
+
+    #[test]
+    fn a_resumed_shard_is_checkpointed_from_what_it_was_given() {
+        let ledger = Arc::new(DeliveryLedger::default());
+        let beacon = Arc::new(SessionBeacon::default());
+        // No READY in this process: both sides start at zero.
+        ledger.seed(40, Some(test_id(8)));
+        beacon.publish(Some(live("inherited", 0)));
+        let session = running(&ledger, &beacon).session().unwrap();
+        assert_eq!(session.session_id(), "inherited");
+        assert_eq!(session.sequence(), 40);
+        assert_eq!(session.user_id(), Some(test_id(8)));
+    }
+
+    #[test]
+    fn a_checkpoint_lists_a_shard_from_the_start_of_the_client_until_the_shard_stops() {
+        let handoff = GatewayHandoff::new();
+        assert!(handoff.checkpoint().is_empty());
+        assert_eq!(
+            handoff.checkpoint_once_started(),
+            None,
+            "not started is not the same as no sessions"
+        );
+
+        let inherited = session((0, 2), 1);
+        handoff.begin([&inherited]);
+        assert_eq!(handoff.checkpoint(), vec![inherited.clone()]);
+        assert_eq!(
+            handoff.checkpoint_once_started(),
+            Some(vec![inherited.clone()])
+        );
+        assert!(format!("{handoff:?}").contains("checkpointed_shards: 1"));
+
+        // Shard 0 starts its gateway client with the inherited session;
+        // shard 1 identifies and has no session yet.
+        let ledger = Arc::new(DeliveryLedger::default());
+        ledger.seed(inherited.sequence(), inherited.user_id());
+        let beacon = Arc::new(SessionBeacon::default());
+        beacon.publish(Some(LiveSession {
+            session_id: inherited.session_id().to_string(),
+            resume_gateway_url: inherited.resume_gateway_url().map(str::to_owned),
+            readies: 0,
+        }));
+        let first = handoff.shard_checkpoint(0);
+        first.running(RunningShard {
+            shard: (0, 2),
+            intents: 1,
+            beacon,
+            ledger,
+            http: Arc::new(DiscordHttpClient::new("token", inherited.application_id())),
+        });
+        let second = handoff.shard_checkpoint(1);
+        second.running(RunningShard {
+            shard: (1, 2),
+            intents: 1,
+            beacon: Arc::new(SessionBeacon::default()),
+            ledger: Arc::new(DeliveryLedger::default()),
+            http: Arc::new(DiscordHttpClient::new("token", None)),
+        });
+        assert_eq!(
+            handoff.checkpoint(),
+            vec![inherited.clone()],
+            "the running shard reports the same session; the identifying one is left out"
+        );
+
+        drop(first);
+        assert!(handoff.checkpoint().is_empty(), "a stopped shard is gone");
+        assert_eq!(handoff.checkpoint_once_started(), Some(Vec::new()));
+        drop(second);
+
+        // Starting without sessions still counts as started.
+        let fresh = GatewayHandoff::new();
+        fresh.begin(None::<&GatewaySession>);
+        assert_eq!(fresh.checkpoint_once_started(), Some(Vec::new()));
+    }
+
+    #[test]
+    fn a_live_session_shows_only_the_start_of_its_id() {
+        let debug = format!("{:?}", live("0123456789abcdef", 3));
+        assert!(!debug.contains("0123456789abcdef"), "{debug}");
+        assert!(debug.contains("readies: 3"), "{debug}");
     }
 }

@@ -12,6 +12,7 @@ Gateway runtime is provided behind the `gateway` feature.
 - `EventDispatchMode`: serial (default) or concurrent handler scheduling
 - `RequestChannelInfo`: typed opcode 43 request for ephemeral voice-channel metadata
 - `GatewayHandoff` / `GatewaySession` (3.2): hand gateway sessions to the next process, which resumes them (see [Session Handoff Between Processes](#session-handoff-between-processes-32))
+- `GatewayHandoff::checkpoint` and `discordrs::failover` (3.3, `failover` feature): let a waiting process take over the sessions of a process that ended without notice (see [Crash Failover](#crash-failover-33))
 
 ## Setup
 
@@ -297,6 +298,66 @@ The session's sequence is the last event the old process's handler was given. Ev
 - interactions can overtake queued regular events: if regular events are still queued behind an interaction that was handled, the next process receives that interaction again (at least once; a second response fails with 40060).
 
 Design, sequence tracking, and the Decision Log: `docs/design/gateway-session-handoff.md`.
+
+### Crash Failover (3.3)
+
+A handoff needs a process that stops on request. A process that crashes or is killed (`SIGKILL`, out of memory) cannot be asked, but Discord keeps its sessions for a while all the same, because the connections end without a close frame. Two additions let another process take them over.
+
+**`GatewayHandoff::checkpoint()`** (`gateway` feature) returns, at any time while the client runs, the sessions its shards could be resumed from if the process stopped right now. It needs no `request()` and closes nothing. Store the result regularly somewhere that outlives the process, and pass it to `resume_sessions` in the process that replaces a crashed one. A shard is listed once the READY of its session has reached the event handler; a shard that is identifying is left out.
+
+**`discordrs::failover`** (`failover` feature; Unix and Windows) does the storing and decides which process runs the bot:
+
+```rust
+use discordrs::failover::Failover;
+use discordrs::{gateway_intents, Client, GatewayHandoff};
+
+// Returns in the one process that runs the bot; the others wait here.
+let leader = Failover::new("/var/lib/my-bot/failover").lead().await?;
+
+// One journal per client (a bot account); the name is its file name.
+let mut journal = leader.journal("main").await?;
+let handoff = GatewayHandoff::new();
+let run = Client::builder(&token, gateway_intents::GUILDS)
+    .event_handler(handler)
+    .resume_sessions(journal.take_sessions()) // what the previous leader left
+    .handoff(handoff.clone())
+    .start();
+journal.follow(&handoff); // writes the checkpoint about once a second
+run.await?;
+journal.clear().await?; // a normal shutdown closed the sessions
+```
+
+Start the program two or more times with the same directory. `lead()` returns in one of them; the leader holds an operating-system lock on `leader.lock`, which the operating system releases when the process ends, however it ends. A waiting process then becomes the leader within `Failover::poll_interval` (100 ms by default), reads the journal, and resumes.
+
+| | |
+|---|---|
+| `Failover::new(dir)`, `.poll_interval(d)`, `.journal_interval(d)` | The directory (created with mode 0700), how often a standby looks at the lock (default 100 ms), how often a journal is written (default 1 s). Both at least 10 ms |
+| `Failover::lead()` / `try_lead()` | Wait until this process leads / become the leader if nobody is |
+| `Leader::journal(name)` | The journal of one client: 1 to 64 ASCII letters, digits, `-`, `_`. A bot with several clients in one process opens one each |
+| `SessionJournal::take_sessions()` | What the previous leader left: its last checkpoint, or the exact sessions of a handoff |
+| `SessionJournal::follow(&handoff)` | Write the client's checkpoint every `journal_interval`, when it changed |
+| `SessionJournal::hand_off(sessions)` | End the journal with `handoff.take_sessions()` after a requested handoff |
+| `SessionJournal::clear()` | End the journal empty after a normal shutdown |
+
+What the process that takes over gets:
+
+- RESUMED and **no READY**, and an empty cache, as after any handoff.
+- The events the old leader handled after its last checkpoint **again** (at least once). Handlers must tolerate a repeated event; Discord rejects a second response to an interaction with error 40060.
+- A handler call that was running when the old process stopped is cut off. Its event is replayed unless it was handed out before the last checkpoint.
+- A session that can no longer be resumed costs a warning: the shard identifies and READY follows.
+
+To replace the leader on purpose (an update), start the new program as a standby, request the handoff in the old one, wait for its client to stop, and call `journal.hand_off(handoff.take_sessions())`: the standby resumes the exact sessions when the old process releases the lock.
+
+Limits:
+
+- **One host.** Every process must see the same directory on a local file system; network file systems often do not implement file locks reliably. For several hosts, keep your own lease and store `checkpoint()` where the other host can read it.
+- **A leader that hangs keeps the lock.** Only the end of the process releases it; ending a stuck process is the job of whatever supervises it.
+- **Something has to keep a standby running**: two units, two containers that share the directory, or a parent that restarts whichever child exits. The module starts no processes.
+- **To stop the bot, stop the standbys first** (or every process at once). A standby cannot tell a leader that was stopped on purpose from one that crashed: if the leader ends while a standby still waits, the standby runs the bot.
+- **Do not delete `leader.lock`** while a process may be running: a new file is a different lock.
+- Not verified against Discord yet (the tests use the local gateway harness and a killed child process).
+
+Design and Decision Logs: `docs/design/gateway-failover.md`.
 
 ## Default Allowed Mentions and Cache Backend (2.2.0)
 

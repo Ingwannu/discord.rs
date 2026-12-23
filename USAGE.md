@@ -1513,6 +1513,32 @@ async fn run(token: &str, handler: impl discordrs::EventHandler, sessions: Vec<G
 
 The resumed process gets RESUMED (the `resumed` handler) instead of READY and starts with an empty cache, so do not rely on READY for initialisation. A session that cannot be resumed falls back to IDENTIFY with a warning. Sequence semantics and the rest: [Gateway API](discordrsdocs/docs/api/gateway.md#session-handoff-between-processes-32).
 
+## 9.8 Survive the End of the Process (3.3, `failover`)
+
+A handoff needs a process that stops on request. For a process that crashes or is killed, run the program more than once with the same failover directory: one copy leads and runs the bot, the others wait, and when the leader's process ends a waiting copy resumes its sessions.
+
+```rust
+use discordrs::failover::Failover;
+use discordrs::{gateway_intents, Client, GatewayHandoff};
+
+async fn run(token: &str, handler: impl discordrs::EventHandler) -> Result<(), discordrs::DiscordError> {
+    // Returns in the one process that runs the bot; the others wait here.
+    let leader = Failover::new("/var/lib/my-bot/failover").lead().await?;
+    let mut journal = leader.journal("main").await?; // one per client
+    let handoff = GatewayHandoff::new();
+    let run = Client::builder(token, gateway_intents::GUILDS)
+        .event_handler(handler)
+        .resume_sessions(journal.take_sessions()) // what the previous leader left
+        .handoff(handoff.clone())
+        .start();
+    journal.follow(&handoff); // writes the sessions about once a second
+    run.await?;
+    journal.clear().await // a normal shutdown closed the sessions
+}
+```
+
+The process that takes over gets RESUMED and no READY, an empty cache, and the events since the old leader's last write again, so handlers must tolerate a repeated event. It works on one host (the lock is an operating-system file lock), a leader that hangs keeps the lock until something ends its process, and something outside has to keep a standby running. Without the `failover` feature, `GatewayHandoff::checkpoint()` returns the same sessions for you to store yourself. Details: [Gateway API](discordrsdocs/docs/api/gateway.md#crash-failover-33).
+
 ## 10. Spawn and Supervise Multiple Shards
 
 With `gateway + sharding`, you have two entry points:
