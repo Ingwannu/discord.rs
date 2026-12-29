@@ -1,4 +1,5 @@
 use std::collections::{HashMap, VecDeque};
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
@@ -122,8 +123,9 @@ impl VoiceSpeakingFlags {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-/// Typed Discord API object for `VoiceConnectionConfig`.
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+/// Typed Discord API object for `VoiceConnectionConfig`. The token is
+/// redacted from `Debug` output.
 pub struct VoiceConnectionConfig {
     pub guild_id: GuildId,
     pub channel_id: ChannelId,
@@ -132,6 +134,43 @@ pub struct VoiceConnectionConfig {
     pub token: Option<String>,
     pub self_mute: bool,
     pub self_deaf: bool,
+}
+
+impl fmt::Debug for VoiceConnectionConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VoiceConnectionConfig")
+            .field("guild_id", &self.guild_id)
+            .field("channel_id", &self.channel_id)
+            .field("endpoint", &self.endpoint)
+            .field("session_id", &self.session_id)
+            .field(
+                "token",
+                &self.token.as_ref().map(|_| format_args!("[redacted]")),
+            )
+            .field("self_mute", &self.self_mute)
+            .field("self_deaf", &self.self_deaf)
+            .finish()
+    }
+}
+
+impl fmt::Debug for VoiceConnectionState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VoiceConnectionState")
+            .field("guild_id", &self.guild_id)
+            .field("channel_id", &self.channel_id)
+            .field("endpoint", &self.endpoint)
+            .field("session_id", &self.session_id)
+            .field(
+                "token",
+                &self.token.as_ref().map(|_| format_args!("[redacted]")),
+            )
+            .field("self_mute", &self.self_mute)
+            .field("self_deaf", &self.self_deaf)
+            .field("status", &self.status)
+            .field("transport", &self.transport)
+            .field("speaking", &self.speaking)
+            .finish()
+    }
 }
 
 impl VoiceConnectionConfig {
@@ -211,8 +250,9 @@ impl VoiceSpeakingState {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-/// Typed Discord API object for `VoiceConnectionState`.
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+/// Typed Discord API object for `VoiceConnectionState`. The token is
+/// redacted from `Debug` output.
 pub struct VoiceConnectionState {
     pub guild_id: GuildId,
     pub channel_id: ChannelId,

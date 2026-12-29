@@ -53,8 +53,10 @@ pub struct ReadyApplication {
     pub id: ApplicationId,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-/// Typed Discord API object for `ReadyPayload`.
+#[derive(Clone, Serialize, Deserialize)]
+/// Typed Discord API object for `ReadyPayload`. The session id, which
+/// continues the session together with the bot token, is redacted from
+/// `Debug` output.
 pub struct ReadyPayload {
     pub user: User,
     pub session_id: String,
@@ -62,6 +64,17 @@ pub struct ReadyPayload {
     pub application: Option<ReadyApplication>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resume_gateway_url: Option<String>,
+}
+
+impl fmt::Debug for ReadyPayload {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ReadyPayload")
+            .field("user", &self.user)
+            .field("session_id", &format_args!("[redacted]"))
+            .field("application", &self.application)
+            .field("resume_gateway_url", &self.resume_gateway_url)
+            .finish()
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

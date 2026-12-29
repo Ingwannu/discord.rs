@@ -1,5 +1,7 @@
 //! Voice states, voice regions, voice channel status, and stage instances.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -38,13 +40,24 @@ pub struct VoiceState {
     pub request_to_speak_timestamp: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 /// Typed Discord API object for `VoiceServerUpdate`.
 pub struct VoiceServerUpdate {
     pub guild_id: GuildId,
+    /// Voice server token: redacted from `Debug` output.
     pub token: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
+}
+
+impl fmt::Debug for VoiceServerUpdate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VoiceServerUpdate")
+            .field("guild_id", &self.guild_id)
+            .field("token", &format_args!("[redacted]"))
+            .field("endpoint", &self.endpoint)
+            .finish()
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
