@@ -1,10 +1,12 @@
 //! Webhooks and webhook request/query types.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use super::{ApplicationId, ChannelId, GuildId, WebhookId, WebhookType};
 
-#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[derive(Clone, Serialize, Deserialize, Default)]
 /// Typed Discord API object for `Webhook`.
 pub struct Webhook {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -27,6 +29,29 @@ pub struct Webhook {
     pub application_id: Option<ApplicationId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+}
+
+impl fmt::Debug for Webhook {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // `token` and `url` both carry the webhook secret.
+        f.debug_struct("Webhook")
+            .field("id", &self.id)
+            .field("kind", &self.kind)
+            .field("guild_id", &self.guild_id)
+            .field("channel_id", &self.channel_id)
+            .field("name", &self.name)
+            .field("avatar", &self.avatar)
+            .field(
+                "token",
+                &self.token.as_ref().map(|_| format_args!("[redacted]")),
+            )
+            .field("application_id", &self.application_id)
+            .field(
+                "url",
+                &self.url.as_ref().map(|_| format_args!("[redacted]")),
+            )
+            .finish()
+    }
 }
 
 /// Query options for executing a webhook.

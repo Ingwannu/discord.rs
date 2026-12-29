@@ -267,8 +267,9 @@ pub struct ActivityAssets {
     pub invite_cover_image: Option<String>,
 }
 
-/// Rich Presence secrets for joining and spectating.
-#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+/// Rich Presence secrets for joining and spectating. Redacted from
+/// `Debug` output.
+#[derive(Clone, Serialize, Deserialize, Default)]
 pub struct ActivitySecrets {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub join: Option<String>,
@@ -278,6 +279,17 @@ pub struct ActivitySecrets {
     /// `match_secret` key, so Discord's value never arrived.
     #[serde(rename = "match", skip_serializing_if = "Option::is_none")]
     pub match_secret: Option<String>,
+}
+
+impl fmt::Debug for ActivitySecrets {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let redact = |value: &Option<String>| value.as_ref().map(|_| format_args!("[redacted]"));
+        f.debug_struct("ActivitySecrets")
+            .field("join", &redact(&self.join))
+            .field("spectate", &redact(&self.spectate))
+            .field("match_secret", &redact(&self.match_secret))
+            .finish()
+    }
 }
 
 /// An activity of a user's presence, as Discord sends it in GUILD_CREATE,

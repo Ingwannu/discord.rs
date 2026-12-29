@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Guild and channel permission lookups for members and roles. The route checker covers 238 documented method/path pairs and 79 gateway dispatches at discord-api-docs 5d4d536.
 - Message actor, audio embeds, media scan flags, AVIF CDN formatting and channel/role reorder audit events.
 
+### Fixed
+- `Debug` output no longer prints secrets: the voice server token (`VoiceServerUpdate`, `VoiceConnectionConfig`, `VoiceConnectionState`), the webhook token and URL (`Webhook`), Rich Presence secrets (`ActivitySecrets`), and the gateway session id (`ReadyPayload`) are redacted, matching the existing interaction and OAuth2 token redaction.
+
 ### Changed
 - This is a Git-only major version. Received `MessageComponent.items` now distinguishes gallery items from expandable items. Use `gallery_items()` or `collapsible_items()`. Checkbox and color defaults use `MessageComponentDefault`. Update exhaustive modal matches and full model literals as described in the [migration guide](discordrsdocs/docs/guide/migration-4.0.md).
 
