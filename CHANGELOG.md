@@ -28,6 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Migration notes
 - Gateway checkpointing and failover are opt-in. See the 4.0 migration guide for model changes.
 
+### Documentation
+- README and USAGE Rust snippets are now compiled as doctests (with the `gateway` and `interactions` features), so examples cannot drift from the API unnoticed.
+- docs.rs builds with all features, so the gateway, interactions, voice, sharding, collectors, and failover APIs are visible there; the crate root documents every feature flag.
+- Fixed the Coveralls badge to point at the `discord.rs` repository and dropped the redundant `homepage` manifest field.
+
 ## 3.2.1 - 2026-11-11
 
 ### Fixed

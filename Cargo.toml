@@ -12,7 +12,6 @@ license = "MIT OR Apache-2.0"
 readme = "README.md"
 documentation = "https://docs.rs/discordrs"
 repository = "https://github.com/Ingwannu/discord.rs"
-homepage = "https://github.com/Ingwannu/discord.rs"
 keywords = ["discord", "framework", "components", "modal", "bot"]
 categories = ["api-bindings"]
 # Repository tooling and the docs site are not needed to build or use the
@@ -38,6 +37,11 @@ exclude = [
     # test-only data, about 60 KB.
     "src/http/goldens/",
 ]
+
+# docs.rs otherwise builds default features only, hiding the gateway,
+# interactions, voice, sharding, collectors, and failover APIs.
+[package.metadata.docs.rs]
+all-features = true
 
 [features]
 default = ["cache"]

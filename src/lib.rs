@@ -1,8 +1,16 @@
 //! discord.rs - Standalone Discord bot framework with Components V2, Gateway, and HTTP client
 //!
 //! # Features
-//! - `gateway` - Gateway WebSocket client, BotClient, EventHandler
+//! - `cache` (default) - in-memory cache storage and cache managers
+//! - `gateway` - Gateway WebSocket client, `Client`, typed `Event` dispatch
+//! - `collectors` - message/component/modal collectors (implies `gateway`)
+//! - `sharding` - shard supervisor and multi-process sharding (implies `gateway`)
+//! - `failover` - crash failover with leader locking and session journal (implies `gateway`)
+//! - `zstd-stream` - zstd gateway transport compression (implies `gateway`)
 //! - `interactions` - HTTP Interactions Endpoint with Ed25519 verification
+//! - `voice` - voice runtime with DAVE end-to-end encryption
+//! - `voice-encode` - PCM-to-Opus encode/playback helpers (implies `voice`)
+//! - `dave` - compatibility alias for `voice`
 //!
 //! # Upgrading from 2.x
 //!
@@ -365,3 +373,14 @@ pub use collector::{
     InteractionCollector, MessageCollector, MessageUpdateCollector, ModalCollector,
     ReactionCollector,
 };
+
+// README and USAGE snippets are doctests, so documentation examples cannot
+// drift from the API unnoticed. They exercise gateway and interactions
+// surface, so they run when both features are on (CI's all-features job).
+#[cfg(all(doctest, feature = "gateway", feature = "interactions"))]
+mod readme_doctests {
+    #[doc = include_str!("../README.md")]
+    struct Readme;
+    #[doc = include_str!("../USAGE.md")]
+    struct Usage;
+}
