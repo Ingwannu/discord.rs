@@ -168,7 +168,7 @@ A navigation-focused docs website (similar to the discord.js docs browsing style
 Handler traits are implemented with plain `async fn` (no `#[async_trait]`);
 the futures must be `Send` because handlers run on spawned Tokio tasks.
 
-```rust
+```rust,no_run
 use std::sync::Arc;
 
 use discordrs::{gateway_intents, Client, Context, Event, EventHandler, EventKind};
