@@ -2,7 +2,7 @@
 
 # discord.rs
 
-<a href="https://coveralls.io/github/Ingwannu/discordrs?branch=main"><img src="https://coveralls.io/repos/github/Ingwannu/discordrs/badge.svg?branch=main&t=20260411" alt="Coveralls"></a>
+<a href="https://coveralls.io/github/Ingwannu/discord.rs?branch=main"><img src="https://coveralls.io/repos/github/Ingwannu/discord.rs/badge.svg?branch=main&t=20260411" alt="Coveralls"></a>
 
 discord.rs is a standalone Discord bot framework for Rust with typed models, typed gateway events, Components V2, collectors, cache managers, and an HTTP client.
 
@@ -168,7 +168,7 @@ A navigation-focused docs website (similar to the discord.js docs browsing style
 Handler traits are implemented with plain `async fn` (no `#[async_trait]`);
 the futures must be `Send` because handlers run on spawned Tokio tasks.
 
-```rust
+```rust,no_run
 use std::sync::Arc;
 
 use discordrs::{gateway_intents, Client, Context, Event, EventHandler, EventKind};

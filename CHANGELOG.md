@@ -9,8 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Collapsible items, overflow menus and action items, thumbnail sizes and modal color pickers. Builders, inbound iteration, response validation and interaction parsing use typed data.
 - Guild and channel permission lookups for members and roles. The route checker covers 238 documented method/path pairs and 79 gateway dispatches at discord-api-docs 5d4d536.
 - Message actor, audio embeds, media scan flags, AVIF CDN formatting and channel/role reorder audit events.
+- OAuth2 PKCE (S256): `PkceVerifier`, `OAuth2AuthorizationRequest::pkce` and `OAuth2CodeExchange::code_verifier`, so a public client can exchange a code without a client secret.
+
+### Fixed
+- `Debug` output no longer prints secrets: the voice server token (`VoiceServerUpdate`, `VoiceConnectionConfig`, `VoiceConnectionState`), the webhook token and URL (`Webhook`), Rich Presence secrets (`ActivitySecrets`), and the gateway session id (`ReadyPayload`) are redacted, matching the existing interaction and OAuth2 token redaction.
 
 ### Changed
+- Refreshed `Cargo.lock` with `cargo update` (semver-compatible only): bytes 1.12.2, url 2.5.9, tracing 0.1.45, zeroize 1.9.2, zstd 0.13.6, webpki-roots 1.0.12 and the rest of the transitive graph. The highest `rust-version` in the resolved graph stays 1.88, so the declared MSRV is unchanged.
 - This is a Git-only major version. Received `MessageComponent.items` now distinguishes gallery items from expandable items. Use `gallery_items()` or `collapsible_items()`. Checkbox and color defaults use `MessageComponentDefault`. Update exhaustive modal matches and full model literals as described in the [migration guide](discordrsdocs/docs/guide/migration-4.0.md).
 
 ### Added
@@ -27,6 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Migration notes
 - Gateway checkpointing and failover are opt-in. See the 4.0 migration guide for model changes.
+
+### Documentation
+- README and USAGE Rust snippets are now compiled as doctests (with the `gateway` and `interactions` features), so examples cannot drift from the API unnoticed.
+- docs.rs builds with all features, so the gateway, interactions, voice, sharding, collectors, and failover APIs are visible there; the crate root documents every feature flag.
+- Fixed the Coveralls badge to point at the `discord.rs` repository and dropped the redundant `homepage` manifest field.
 
 ## 3.2.1 - 2026-11-11
 

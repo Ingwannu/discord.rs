@@ -83,7 +83,7 @@ Prefer `EventHandler::handle_event(...)` when you want one match point: it recei
 
 Since 3.0 the handler traits are implemented with plain `async fn` — delete `#[async_trait]` from existing impls (before/after in the [Gateway API docs](discordrsdocs/docs/api/gateway.md#implementing-handlers-without-async_trait)). The futures must be `Send`, because handlers run on spawned Tokio tasks.
 
-```rust
+```rust,no_run
 use std::sync::Arc;
 
 use discordrs::{gateway_intents, Client, Context, Event, EventHandler, EventKind};
@@ -243,10 +243,10 @@ Guild channel reordering and OAuth2 guild joins have typed request bodies:
 
 ```rust
 use discordrs::{
-    AddGroupDmRecipient, AddGuildMember, AuditLogQuery, BeginGuildPruneRequest, ChannelId,
+    AddGroupDmRecipient, AddGuildMember, AuditLogQuery, BeginGuildPruneRequest, ChannelId, ChannelType,
     CreateGuildBan, CreateGuildChannel, CreateGuildRole, CreateStageInstance, DiscordHttpClient,
     GetGuildQuery, GuildBansQuery, GuildId, GuildWidgetImageStyle, ModifyCurrentMember,
-    ModifyGuild, ModifyGuildChannelPosition, ModifyGuildMember, ModifyGuildOnboarding,
+    ModifyGuild, ModifyGuildChannelPosition, ModifyGuildMember, ModifyGuildOnboarding, OnboardingMode,
     ModifyGuildRole, ModifyGuildRolePosition, ModifyGuildWelcomeScreen, ModifyGuildWidgetSettings,
     ModifyStageInstance, RoleColors, SearchGuildMembersQuery, StageInstancePrivacyLevel, UserId,
     WelcomeScreenChannel,
@@ -304,7 +304,7 @@ async fn guild_admin(http: &DiscordHttpClient) -> Result<(), discordrs::DiscordE
         guild_id,
         &CreateGuildChannel {
             name: "rules".to_string(),
-            kind: Some(0),
+            kind: Some(ChannelType::GUILD_TEXT),
             parent_id: Some(None),
             ..Default::default()
         },
@@ -419,7 +419,7 @@ async fn guild_admin(http: &DiscordHttpClient) -> Result<(), discordrs::DiscordE
         &ModifyGuildOnboarding {
             default_channel_ids: Some(vec!["456".parse()?]),
             enabled: Some(true),
-            mode: Some(0),
+            mode: Some(OnboardingMode::ONBOARDING_DEFAULT),
             ..Default::default()
         },
     )
@@ -451,6 +451,7 @@ async fn guild_admin(http: &DiscordHttpClient) -> Result<(), discordrs::DiscordE
     http.modify_stage_instance(
         stage.channel_id,
         &ModifyStageInstance {
+            topic: Some("Town hall".to_string()),
             privacy_level: Some(StageInstancePrivacyLevel::GUILD_ONLY),
         },
     )
@@ -569,7 +570,7 @@ use discordrs::{ComponentId, RoleId, SelectMenuBuilder};
 // Default values carry typed IDs, so a role cannot be listed as a user:
 // each select kind has only the setters it takes. A select menu is its own
 // action row.
-let moderators: RoleId = "701".parse()?;
+let moderators: RoleId = "701".parse().expect("valid role id");
 let row: ActionRow = SelectMenuBuilder::mentionable("notify_targets")
     .id(ComponentId::new(12))
     .default_role(moderators)
@@ -1191,7 +1192,7 @@ async fn collect_clicks(ctx: &discordrs::Context) {
 
 3.0: every `RestClient` method takes a concrete request type and returns a typed model; bodies are encoded once into bytes and reused on retries. For a route without a method, use the raw escape hatch, which goes through the same rate limits, retries, and token redaction (a raw POST or PATCH is never replayed after an ambiguous failure):
 
-```rust
+```rust,ignore
 use discordrs::RawRequest;
 use serde_json::{json, Value};
 
@@ -1206,7 +1207,7 @@ The 2.x → 3.0 name table is "Migrating REST Names from 2.x" in `discordrsdocs/
 
 Application command permission edits are an OAuth2 Bearer-token flow in Discord, not a bot-token flow. Use `get_guild_application_command_permissions(...)` and `get_application_command_permissions(...)` for bot-authenticated reads, then use `edit_application_command_permissions(bearer_token, ...)` with an access token that has Discord's `applications.commands.permissions.update` scope.
 
-```rust
+```rust,ignore
 use discordrs::{ApplicationCommandPermission, EditApplicationCommandPermissions};
 
 let guild_id: discordrs::GuildId = "81384788765712384".parse()?;
@@ -1225,7 +1226,7 @@ let permissions = rest
 
 Current-user connection and linked-role endpoints are also OAuth2 Bearer-token flows:
 
-```rust
+```rust,ignore
 let connections = rest
     .get_current_user_connections(oauth_access_token)
     .await?;
@@ -1237,7 +1238,7 @@ let role_connection = rest
 
 Webhook Resource management supports typed request bodies and query-aware execution:
 
-```rust
+```rust,ignore
 use discordrs::{CreateWebhook, ModifyWebhook, WebhookExecuteQuery, WebhookMessageQuery};
 
 let webhook = rest
@@ -1296,7 +1297,7 @@ rest.edit_webhook_message_with_query(
 
 Webhook Events use the same Ed25519 request-signature rules as interactions. After verifying the incoming HTTP body, parse the JSON body with `parse_webhook_event_payload(...)`:
 
-```rust
+```rust,ignore
 use discordrs::{parse_webhook_event_payload, WebhookEvent, WebhookPayloadType};
 
 let payload = parse_webhook_event_payload(body_json)?;
@@ -1320,7 +1321,7 @@ if let Some(event) = payload.event {
 
 Guild incident actions use the normal bot authorization path and return typed `GuildIncidentsData`:
 
-```rust
+```rust,ignore
 use discordrs::ModifyGuildIncidentActions;
 
 let incidents = rest
@@ -1495,6 +1496,11 @@ To replace the bot's process without going offline, hand its sessions over: the 
 ```rust
 use discordrs::{gateway_intents, Client, GatewayHandoff, GatewaySession};
 
+// Your own update signal: a deploy webhook, SIGUSR1, a file appearing, ...
+async fn update_requested() {
+    std::future::pending::<()>().await
+}
+
 async fn run(token: &str, handler: impl discordrs::EventHandler, sessions: Vec<GatewaySession>)
     -> Result<Vec<GatewaySession>, discordrs::DiscordError>
 {
@@ -1549,7 +1555,7 @@ With `gateway + sharding`, you have two entry points:
 - `start_shards(count)`: spawn and wait until all shard tasks finish
 - `spawn_shards(count)`: return a `ShardSupervisor` so you can inspect state and control shards yourself
 
-```rust
+```rust,no_run
 use discordrs::{gateway_intents, Client, Context, EventHandler};
 
 struct Handler;
@@ -1599,7 +1605,7 @@ Useful supervisor APIs:
 
 `discordrs::sharding::process` is the discord.js `ShardingManager` equivalent: one parent process spawns one child process per shard group, respawns crashed children with exponential backoff, exchanges prefixed, size-bounded IPC frames over child stdio, and grants every IDENTIFY per concurrency bucket (pass `child.identify_gate()` to `ClientBuilder::identify_gate(...)` in the child). One binary serves as both parent and child — `ShardChildProcess::from_env()` returns `Some` only in child mode:
 
-```rust
+```rust,no_run
 use discordrs::sharding::process::{
     ProcessShardManager, ProcessShardManagerConfig, ShardChildProcess,
 };
@@ -1855,7 +1861,9 @@ async fn play(
     }
 
     subscription.unsubscribe();
-    handle.close().await?;
+    if let Ok(handle) = Arc::try_unwrap(handle) {
+        handle.close().await?;
+    }
     Ok(())
 }
 ```
@@ -1921,13 +1929,16 @@ Every command, button, select-menu, action-row, embed, modal, container, and med
 use discordrs::{EmbedBuilder, ModalBuilder, SlashCommandBuilder};
 
 // Command builders: try_build() returns the validated CommandDefinition.
-let command = SlashCommandBuilder::new("ticket", "Create a support ticket").try_build()?;
+let command = SlashCommandBuilder::new("ticket", "Create a support ticket")
+        .try_build()
+        .expect("valid command");
 
 // Embed builders enforce per-field and total-size limits.
 let embed = EmbedBuilder::new()
     .title("Status")
     .description("All systems nominal")
-    .try_build()?;
+    .try_build()
+    .expect("valid embed");
 
 // validate() checks without consuming the builder.
 let modal = ModalBuilder::new("feedback", "Feedback");

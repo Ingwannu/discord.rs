@@ -12,7 +12,6 @@ license = "MIT OR Apache-2.0"
 readme = "README.md"
 documentation = "https://docs.rs/discordrs"
 repository = "https://github.com/Ingwannu/discord.rs"
-homepage = "https://github.com/Ingwannu/discord.rs"
 keywords = ["discord", "framework", "components", "modal", "bot"]
 categories = ["api-bindings"]
 # Repository tooling and the docs site are not needed to build or use the
@@ -38,6 +37,11 @@ exclude = [
     # test-only data, about 60 KB.
     "src/http/goldens/",
 ]
+
+# docs.rs otherwise builds default features only, hiding the gateway,
+# interactions, voice, sharding, collectors, and failover APIs.
+[package.metadata.docs.rs]
+all-features = true
 
 [features]
 default = ["cache"]
@@ -67,7 +71,6 @@ voice = [
     "dep:davey",
     "dep:openmls_rust_crypto",
     "dep:hmac",
-    "dep:sha2",
     "dep:zeroize",
 ]
 voice-encode = ["voice", "dep:opus-rs"]
@@ -139,7 +142,8 @@ davey = { version = "0.1.5", optional = true }
 # versions, so nothing new is built.
 openmls_rust_crypto = { version = "0.5.1", optional = true }
 hmac = { version = "0.12", optional = true }
-sha2 = { version = "0.10", optional = true }
+# PKCE S256 challenges (src/oauth2.rs); already built for `voice`.
+sha2 = "0.10"
 # Clears the runtime's DAVE key material on drop. Already built for `voice`
 # (chacha20poly1305, openmls_rust_crypto depend on it).
 zeroize = { version = "1.8", optional = true }

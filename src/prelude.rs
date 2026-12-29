@@ -89,7 +89,7 @@ pub use crate::model::{ApplicationId, ChannelId, GuildId, InvalidId, MessageId, 
 pub use crate::model::{PermissionsBitField, Snowflake};
 pub use crate::oauth2::{
     OAuth2AuthorizationRequest, OAuth2Client, OAuth2CodeExchange, OAuth2RefreshToken, OAuth2Scope,
-    OAuth2TokenResponse,
+    OAuth2TokenResponse, PkceVerifier,
 };
 pub use crate::permissions::{ChannelPermissions, ComputedPermissions, PermissionDataError};
 pub use crate::request::{
