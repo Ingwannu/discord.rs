@@ -2,6 +2,7 @@ use std::fmt;
 
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::error::DiscordError;
 use crate::http::RouteId;
@@ -102,6 +103,10 @@ impl OAuth2Client {
         if let Some(prompt) = request.prompt.as_deref() {
             pairs.push(("prompt", prompt));
         }
+        if let Some(challenge) = request.code_challenge.as_deref() {
+            pairs.push(("code_challenge", challenge));
+            pairs.push(("code_challenge_method", "S256"));
+        }
         let mut url = self.authorize_base().to_string();
         url.push('?');
         url.push_str(&encode_form_pairs(&pairs));
@@ -126,6 +131,9 @@ impl OAuth2Client {
         ];
         if let Some(client_secret) = &self.client_secret {
             form.push(("client_secret", client_secret.clone()));
+        }
+        if let Some(verifier) = &request.code_verifier {
+            form.push(("code_verifier", verifier.as_str().to_string()));
         }
         self.send_token_request(&form).await
     }
@@ -237,6 +245,8 @@ pub struct OAuth2AuthorizationRequest {
     pub state: Option<String>,
     pub prompt: Option<String>,
     pub integration_type: Option<ApplicationIntegrationType>,
+    /// PKCE `code_challenge` (S256), set with [`Self::pkce`].
+    pub code_challenge: Option<String>,
 }
 
 impl OAuth2AuthorizationRequest {
@@ -252,6 +262,7 @@ impl OAuth2AuthorizationRequest {
             state: None,
             prompt: None,
             integration_type: None,
+            code_challenge: None,
         }
     }
 
@@ -270,6 +281,15 @@ impl OAuth2AuthorizationRequest {
         self
     }
 
+    /// Adds PKCE (RFC 7636, S256 only, as Discord requires): the URL carries
+    /// the verifier's challenge; keep the verifier and pass it to
+    /// [`OAuth2CodeExchange::code_verifier`] when exchanging the code. With
+    /// PKCE a public client needs no client secret.
+    pub fn pkce(mut self, verifier: &PkceVerifier) -> Self {
+        self.code_challenge = Some(verifier.challenge());
+        self
+    }
+
     fn validate(&self) -> Result<(), DiscordError> {
         if self.redirect_uri.trim().is_empty() {
             return Err(invalid_data_error("redirect_uri must not be empty"));
@@ -279,6 +299,66 @@ impl OAuth2AuthorizationRequest {
         }
         Ok(())
     }
+}
+
+/// A PKCE code verifier (RFC 7636 section 4.1): 43 to 128 characters from
+/// the unreserved set. Generate it from a CSPRNG (32 random bytes,
+/// base64url-encoded, is the usual choice) and keep it secret until the
+/// code exchange; `Debug` redacts it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PkceVerifier(String);
+
+impl PkceVerifier {
+    pub fn new(verifier: impl Into<String>) -> Result<Self, DiscordError> {
+        let verifier = verifier.into();
+        let valid = (43..=128).contains(&verifier.len())
+            && verifier
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~'));
+        if !valid {
+            return Err(invalid_data_error(
+                "code_verifier must be 43 to 128 unreserved characters",
+            ));
+        }
+        Ok(Self(verifier))
+    }
+
+    /// The S256 `code_challenge`: base64url without padding of the
+    /// verifier's SHA-256.
+    pub fn challenge(&self) -> String {
+        base64url(&Sha256::digest(self.0.as_bytes()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for PkceVerifier {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("PkceVerifier").field(&"[redacted]").finish()
+    }
+}
+
+fn base64url(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for shift in [18, 12, 6, 0] {
+            if shift == 0 && chunk.len() < 3 || shift == 6 && chunk.len() < 2 {
+                break;
+            }
+            #[allow(clippy::as_conversions, reason = "6-bit index into a 64-byte alphabet")]
+            out.push(char::from(ALPHABET[((n >> shift) & 63) as usize]));
+        }
+    }
+    out
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -332,6 +412,7 @@ impl OAuth2Scope {
 pub struct OAuth2CodeExchange {
     pub code: String,
     pub redirect_uri: String,
+    pub code_verifier: Option<PkceVerifier>,
 }
 
 impl OAuth2CodeExchange {
@@ -340,7 +421,14 @@ impl OAuth2CodeExchange {
         Self {
             code: code.into(),
             redirect_uri: redirect_uri.into(),
+            code_verifier: None,
         }
+    }
+
+    /// Sends the PKCE verifier whose challenge was in the authorization URL.
+    pub fn code_verifier(mut self, verifier: PkceVerifier) -> Self {
+        self.code_verifier = Some(verifier);
+        self
     }
 
     fn validate(&self) -> Result<(), DiscordError> {
@@ -454,7 +542,7 @@ fn percent_encode(value: &str) -> String {
 mod tests {
     use super::{
         OAuth2AuthorizationRequest, OAuth2Client, OAuth2CodeExchange, OAuth2RefreshToken,
-        OAuth2Scope, OAuth2TokenResponse,
+        OAuth2Scope, OAuth2TokenResponse, PkceVerifier,
     };
     use crate::model::ApplicationIntegrationType;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -486,6 +574,40 @@ mod tests {
         assert!(url.contains("state=state+with+space"));
         assert!(url.contains("prompt=consent"));
         assert!(url.contains("integration_type=1"));
+    }
+
+    #[test]
+    fn pkce_challenge_matches_rfc7636_vector_and_url_carries_it() {
+        // RFC 7636 Appendix B.
+        let verifier = PkceVerifier::new("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk").unwrap();
+        assert_eq!(
+            verifier.challenge(),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
+        assert!(!format!("{verifier:?}").contains("dBjftJeZ"));
+
+        let client = OAuth2Client::public_client("123");
+        let url = client
+            .authorization_url(
+                OAuth2AuthorizationRequest::code(
+                    "https://app.example/callback",
+                    [OAuth2Scope::identify()],
+                )
+                .pkce(&verifier),
+            )
+            .unwrap();
+        assert!(url.contains("code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"));
+        assert!(url.contains("code_challenge_method=S256"));
+        assert!(!url.contains(verifier.as_str()));
+    }
+
+    #[test]
+    fn pkce_verifier_rejects_short_long_and_reserved_characters() {
+        assert!(PkceVerifier::new("a".repeat(42)).is_err());
+        assert!(PkceVerifier::new("a".repeat(129)).is_err());
+        assert!(PkceVerifier::new(format!("{}+", "a".repeat(42))).is_err());
+        assert!(PkceVerifier::new("a".repeat(43)).is_ok());
+        assert!(PkceVerifier::new("a".repeat(128)).is_ok());
     }
 
     #[test]
@@ -562,10 +684,11 @@ mod tests {
             "https://discord.com/oauth2/authorize",
         );
         let token = client
-            .exchange_code(OAuth2CodeExchange::new(
-                "abc",
-                "https://app.example/callback",
-            ))
+            .exchange_code(
+                OAuth2CodeExchange::new("abc", "https://app.example/callback").code_verifier(
+                    PkceVerifier::new("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk").unwrap(),
+                ),
+            )
             .await
             .unwrap();
 

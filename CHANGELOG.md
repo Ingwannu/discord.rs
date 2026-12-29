@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Collapsible items, overflow menus and action items, thumbnail sizes and modal color pickers. Builders, inbound iteration, response validation and interaction parsing use typed data.
 - Guild and channel permission lookups for members and roles. The route checker covers 238 documented method/path pairs and 79 gateway dispatches at discord-api-docs 5d4d536.
 - Message actor, audio embeds, media scan flags, AVIF CDN formatting and channel/role reorder audit events.
+- OAuth2 PKCE (S256): `PkceVerifier`, `OAuth2AuthorizationRequest::pkce` and `OAuth2CodeExchange::code_verifier`, so a public client can exchange a code without a client secret.
 
 ### Changed
 - Refreshed `Cargo.lock` with `cargo update` (semver-compatible only): bytes 1.12.2, url 2.5.9, tracing 0.1.45, zeroize 1.9.2, zstd 0.13.6, webpki-roots 1.0.12 and the rest of the transitive graph. The highest `rust-version` in the resolved graph stays 1.88, so the declared MSRV is unchanged.
