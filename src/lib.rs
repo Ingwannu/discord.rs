@@ -236,7 +236,7 @@ pub use model::{
 pub use model::{MessageSelectDefaultValue, PermissionsBitField, Snowflake};
 pub use oauth2::{
     OAuth2AuthorizationRequest, OAuth2Client, OAuth2CodeExchange, OAuth2RefreshToken, OAuth2Scope,
-    OAuth2TokenResponse,
+    OAuth2TokenResponse, PkceVerifier,
 };
 pub use permissions::{
     ChannelClass, ChannelPermissionInput, ChannelPermissions, ComputedPermissions,

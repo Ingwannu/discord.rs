@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Collapsible items, overflow menus and action items, thumbnail sizes and modal color pickers. Builders, inbound iteration, response validation and interaction parsing use typed data.
 - Guild and channel permission lookups for members and roles. The route checker covers 238 documented method/path pairs and 79 gateway dispatches at discord-api-docs 5d4d536.
 - Message actor, audio embeds, media scan flags, AVIF CDN formatting and channel/role reorder audit events.
+- OAuth2 PKCE (S256): `PkceVerifier`, `OAuth2AuthorizationRequest::pkce` and `OAuth2CodeExchange::code_verifier`, so a public client can exchange a code without a client secret.
 
 ### Changed
 - This is a Git-only major version. Received `MessageComponent.items` now distinguishes gallery items from expandable items. Use `gallery_items()` or `collapsible_items()`. Checkbox and color defaults use `MessageComponentDefault`. Update exhaustive modal matches and full model literals as described in the [migration guide](discordrsdocs/docs/guide/migration-4.0.md).
